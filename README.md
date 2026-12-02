@@ -142,18 +142,19 @@ Raft is easy to get almost right, so clusterio checks itself in layers:
 
 1. **The spec is model-checked.** `clusterio/spec.py` holds Raft's decisions
    (who gets a vote, when a log matches, how far the commit index moves) as
-   pure functions, and `RaftSpec`, the
-   [canonical raft.tla](https://github.com/canonical/raft-tla) written with
-   Temporal Typing on top of them. [Tanny](https://github.com/soasme/tanny)
-   checks its invariants: election safety, log matching, leader
-   completeness, and agreement on committed entries.
+   pure functions, the rules of the
+   [Raft paper](https://raft.github.io/raft.pdf)'s Figure 2, and
+   `RaftSpec`, Raft written with Temporal Typing on top of them. It states
+   the paper's five safety properties (Election Safety, Leader Append-Only,
+   Log Matching, Leader Completeness and State Machine Safety), and
+   [Tanny](https://github.com/soasme/tanny) checks them.
 2. **The node runs the spec's functions.** `clusterio/raft.py` makes the
    same decisions by calling the same functions, so the code that runs is
    the code that was checked.
-3. **The node is tested against the spec's invariants.** Seeded simulations
-   run real nodes on a network that loses, repeats and reorders messages,
-   with crashes, and check every invariant after every step, then check that
-   the healed cluster commits again.
+3. **The node is tested against the same five properties.** Seeded
+   simulations run real nodes on a network that loses, repeats and reorders
+   messages, with crashes, and check all five after every step, then check
+   that the healed cluster commits again.
 4. **The tests are tested.** `make mutants` plants known Raft bugs,
    Figure 8 among them; each must be caught.
 5. **The API is tested against Python.** `Dict` and `List` run random
@@ -174,5 +175,4 @@ Alpha. The API may change before 1.0. The design is in
 
 ## License
 
-MIT, except `src/clusterio/spec.py`, which follows canonical/raft-tla and
-carries its license, CC BY-NC-SA 4.0 ([LICENSES/](LICENSES/)).
+[MIT](LICENSE)

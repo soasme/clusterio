@@ -6,8 +6,8 @@ readme = "README.md"
 authors = [
     { name = "Ju Lin", email = "soasme@gmail.com" }
 ]
-license = "MIT AND CC-BY-NC-SA-4.0"
-license-files = ["LICENSE", "LICENSES/*"]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = ["raft", "distributed", "replication", "sqlite", "consensus", "tla+"]
 classifiers = [

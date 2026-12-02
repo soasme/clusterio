@@ -166,12 +166,15 @@ user code ── Dict / List / File ── Cluster ──┬── reads ──�
 
 - `clusterio.spec` holds the Raft decisions as pure functions over
   integers (who gets a vote, which log is up to date, how far the commit
-  index moves) and `RaftSpec`, the
-  [canonical raft.tla](https://github.com/canonical/raft-tla) written with
-  [Temporal Typing](https://github.com/soasme/temporal-typing). `RaftSpec`
-  calls the same functions as the running node, and
-  [Tanny](https://github.com/soasme/tanny) checks its invariants: election
-  safety, log matching, leader completeness and committed-log agreement.
+  index moves), the rules of Figure 2 of the
+  [Raft paper](https://raft.github.io/raft.pdf), and `RaftSpec`, Raft
+  written with [Temporal Typing](https://github.com/soasme/temporal-typing).
+  `RaftSpec` calls the same functions as the running node, and
+  [Tanny](https://github.com/soasme/tanny) checks the paper's five safety
+  properties (Figure 3): Election Safety, Leader Append-Only, Log Matching,
+  Leader Completeness and State Machine Safety. Ghost variables keep the
+  history these speak of: who was elected in each term, and which entries
+  were committed in which term.
   Tanny 0.3 can only call a function from the module of the spec that calls
   it ([soasme/tanny#1](https://github.com/soasme/tanny/issues/1)), so the
   shared functions and the spec live in one module.
