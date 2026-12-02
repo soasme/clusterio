@@ -233,7 +233,13 @@ class Cluster:
         if message["type"] == "forward":
             self._send(self.raft.propose([message["entry"]]) or [])
         else:
+            leader = self.raft.leader
             self._send(self.raft.receive(message))
+            if self.raft.leader is not None and self.raft.leader != leader:
+                # A new leader: send it the writes that had nowhere to go.
+                for rid, (entry, future, _, _) in list(self._pending.items()):
+                    if not future.done():
+                        self._forward(rid, entry, future)
         self._apply()
 
     def _submit(self, rid: str, entry: str, future: concurrent.futures.Future[Any]) -> None:
