@@ -26,7 +26,11 @@ dependencies = [
 clusterio = "clusterio.cli:main"
 
 [project.urls]
+Homepage = "https://clusterio.julin.ai/"
+Documentation = "https://clusterio.julin.ai/"
 Repository = "https://github.com/soasme/clusterio"
+Changelog = "https://clusterio.julin.ai/changelog/"
+Issues = "https://github.com/soasme/clusterio/issues"
 
 [build-system]
 requires = ["uv_build>=0.10.6,<0.11.0"]

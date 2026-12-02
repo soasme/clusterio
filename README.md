@@ -1,16 +1,30 @@
-# clusterio
+<p align="center">
+  <img src="docs/assets/logo.svg" width="72" height="72" alt="clusterio">
+</p>
 
-**Build distributed applications with the Python you know.**
+<h1 align="center">clusterio</h1>
 
-clusterio gives a group of hosts one shared `dict`, `list` and file
-system, and functions that run atomically on all of them. Underneath, the
-nodes keep a log with Raft and apply it to SQLite. It is pure Python, with
-no server to run and no dependency outside the standard library except
-[Temporal Typing](https://github.com/soasme/temporal-typing).
+<p align="center">
+  <strong>Build distributed applications with the Python you know.</strong><br>
+  A shared <code>dict</code>, <code>list</code> and file system across hosts, transactions and locks,
+  on a model-checked Raft core. Pure Python.
+</p>
 
-```sh
-pip install clusterio        # or: uv add clusterio
-```
+<p align="center">
+  <a href="https://pypi.org/project/clusterio/"><img src="https://img.shields.io/pypi/v/clusterio" alt="PyPI"></a>
+  <a href="https://pypi.org/project/clusterio/"><img src="https://img.shields.io/pypi/pyversions/clusterio" alt="Python"></a>
+  <a href="https://github.com/soasme/clusterio/actions/workflows/test.yml"><img src="https://github.com/soasme/clusterio/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
+</p>
+
+<p align="center">
+  <a href="https://clusterio.julin.ai/">Documentation</a> ·
+  <a href="https://clusterio.julin.ai/quickstart/">Quick start</a> ·
+  <a href="https://clusterio.julin.ai/examples/">Examples</a> ·
+  <a href="https://clusterio.julin.ai/correctness/">How it is verified</a>
+</p>
+
+---
 
 ```python
 import clusterio
@@ -25,12 +39,42 @@ with clusterio.open("reports/today.txt", "w") as f:
     f.write("hello")
 ```
 
-## Building with it
+Run that file on one laptop and it is a program with persistent state. Run
+it on three hosts with three environment variables set and it is a
+distributed application: every host sees the same `users`, `jobs` and
+files, and keeps working when one host dies.
 
-The containers share data. Transactions and locks coordinate the nodes,
-which is what an etcd, a job queue or a cron scheduler needs.
+## Why clusterio
 
-A **transaction** runs on every node, in log order, as one step:
+- **Familiar.** `dict`, `list`, `open`, `threading.Lock`. No client
+  library, query language or schema to learn.
+- **Nothing to operate.** No ZooKeeper, etcd or Redis. Each process that
+  imports clusterio is a node; `pip install clusterio` is the whole setup.
+- **Peer-to-peer and fast.** Every node holds the whole state, so reads are
+  local SQLite queries. Writes take about a millisecond.
+- **Coordination built in.** Transactions and leased locks: enough to build
+  an etcd, a job queue or a cron scheduler in an afternoon.
+- **Verified, not just tested.** The Raft core is a
+  [Temporal Typing](https://temporal-typing.julin.ai/) specification
+  model-checked by [Tanny](https://tanny.julin.ai/) against the five safety
+  properties of the Raft paper, and the running node calls the same
+  functions the specification does.
+- **Config is not code.** Where the cluster is lives in the environment, so
+  the same script runs on a laptop and in production.
+
+## Install
+
+```sh
+pip install clusterio        # or: uv add clusterio
+```
+
+Python 3.10 or later, on Linux and macOS. The only dependency is
+`temporal-typing`, which has none.
+
+## Coordinate with transactions
+
+Two hosts that read, decide and write can both decide. A transaction runs
+on every node, in log order, as one step, so exactly one wins:
 
 ```python
 import clusterio
@@ -44,11 +88,11 @@ def claim(job_id, worker):
     return True
 
 if claim("nightly-report", "host-a"):
-    ...  # exactly one node gets here
+    print("exactly one host gets here")
 ```
 
-A **lock** has one holder in the cluster at a time, and lapses if its
-holder dies:
+A lock has one holder in the cluster at a time, and lapses if its holder
+dies:
 
 ```python
 import clusterio
@@ -57,10 +101,31 @@ with clusterio.lock("scheduler", ttl=10):
     print("one scheduler, wherever it runs")
 ```
 
-See [examples/](examples/): a key-value server, a work queue and a cron
-scheduler.
+## From one host to three
 
-## The API
+```sh
+export CLUSTERIO_PEERS=a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000
+CLUSTERIO_NODE=a clusterio run app.py:main      # on host a
+CLUSTERIO_NODE=b clusterio run app.py:main      # on host b
+CLUSTERIO_NODE=c clusterio run app.py:main      # on host c
+```
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `CLUSTERIO_NODE` | This node's name | `local` |
+| `CLUSTERIO_PEERS` | Every node, this one included | this node alone |
+| `CLUSTERIO_DATA` | Directory for the node's SQLite database | `.clusterio/<node>` |
+
+Or embed a node and choose its configuration in code:
+
+```python
+from clusterio import Cluster
+
+with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cluster:
+    cluster.dict("users")["ada"] = 1
+```
+
+## The whole API
 
 | | |
 | --- | --- |
@@ -72,106 +137,64 @@ scheduler.
 | `clusterio.lock(name, ttl=10)` | A lock with a lease, used as `threading.Lock` |
 | `clusterio.now()` | The time; in a transaction, the same on every node |
 | `clusterio.Cluster(node, peers, data)` | The node behind all of these, for use as a library |
+| `clusterio run [APP]` | Start a node, then call `APP`'s function on it |
 
-A value read out is a copy: `users["ada"]["lang"] = "go"` changes the copy.
-Write the value back, or use a transaction.
+## Examples
 
-## Configuration
-
-User code does not say where the cluster is. Three variables do:
-
-| Variable | Meaning | Default |
-| --- | --- | --- |
-| `CLUSTERIO_NODE` | This node's name | `local` |
-| `CLUSTERIO_PEERS` | Every node, this one included: `a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000` | this node alone |
-| `CLUSTERIO_DATA` | Directory for the node's SQLite database | `.clusterio/<node>` |
-
-With none set, clusterio is a one-node cluster on disk, so the same script
-runs on a laptop and, with three variables set, across three hosts.
-
-## The command line
-
-```sh
-clusterio run app:main              # start a node, then call main() from app.py
-clusterio run app.py:main --node a --peers a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000
-clusterio run                       # a node that only stores and votes
-```
-
-The options override the variables. `run` stops the node when the function
-returns, or on Ctrl-C when there is none.
-
-## As a library
-
-```python
-from clusterio import Cluster
-
-
-def claim(job_id, worker):
-    ...
-
-
-with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cluster:
-    cluster.dict("users")["ada"] = 1
-    claim = cluster.transaction(claim)
-```
-
-`peers` lists every node, as `CLUSTERIO_PEERS` does.
+- [An etcd-like key-value server](examples/kv.py) over HTTP, with
+  compare-and-set.
+- [A work queue](examples/queue.py): each job taken by one worker, on any
+  host.
+- [A cron scheduler](examples/cron.py): every host runs it, each job runs
+  once per period.
 
 ## Guarantees
 
-- **Writes are linearizable**, and a write returns once the node that made
-  it has applied it, so a node always reads its own writes.
-- **Reads are local**: a SQLite query, with no network round trip. A node may
-  lag writes from other nodes by the time it takes to replicate them.
-- **Each operation is atomic**, and so is each transaction. `d[k] += 1` is a
-  read and then a write: use a transaction.
-- **A write needs a majority.** Without one it raises
-  `clusterio.Unavailable` after 5 seconds; the write may still be applied
-  later.
-- Locks assume the nodes' clocks differ by much less than `ttl`.
+- **Writes are linearizable**, and a node always reads its own writes.
+- **Reads are local**, and may lag other nodes' writes by the replication
+  delay.
+- **Each operation and each transaction is atomic.**
+- **A write needs a majority**; without one it raises
+  `clusterio.Unavailable`.
 
-Writes take about 0.5 ms on one node, and 1.4 ms from the leader or 2.4 ms
-from a follower of three nodes on one host.
-
-Membership is fixed, the log is not compacted, and the network is neither
-authenticated nor encrypted: run it on a network you trust.
+Details, and what clusterio does not do yet, are in
+[Consistency](https://clusterio.julin.ai/consistency/).
 
 ## How it is verified
 
 Raft is easy to get almost right, so clusterio checks itself in layers:
 
-1. **The spec is model-checked.** `clusterio/spec.py` holds Raft's decisions
-   (who gets a vote, when a log matches, how far the commit index moves) as
-   pure functions, the rules of the
-   [Raft paper](https://raft.github.io/raft.pdf)'s Figure 2, and
-   `RaftSpec`, Raft written with Temporal Typing on top of them. It states
-   the paper's five safety properties (Election Safety, Leader Append-Only,
-   Log Matching, Leader Completeness and State Machine Safety), and
-   [Tanny](https://github.com/soasme/tanny) checks them.
-2. **The node runs the spec's functions.** `clusterio/raft.py` makes the
-   same decisions by calling the same functions, so the code that runs is
-   the code that was checked.
-3. **The node is tested against the same five properties.** Seeded
-   simulations run real nodes on a network that loses, repeats and reorders
-   messages, with crashes, and check all five after every step, then check
-   that the healed cluster commits again.
-4. **The tests are tested.** `make mutants` plants known Raft bugs,
-   Figure 8 among them; each must be caught.
-5. **The API is tested against Python.** `Dict` and `List` run random
-   operations next to a `dict` and a `list` and must agree; real clusters
-   over TCP are tested for failover, restarts, locks and `clusterio run`.
-6. **Types and lint**: `ty` and `ruff`.
+| Layer | What it checks |
+| --- | --- |
+| Model checking | Tanny explores every state of bounded models of `RaftSpec` and checks Election Safety, Leader Append-Only, Log Matching, Leader Completeness and State Machine Safety |
+| Shared code | The node makes every Raft decision with the functions the specification uses |
+| Simulation | Real nodes on a network that loses, repeats and reorders messages, with crashes: the same five properties after every step |
+| Mutants | Eight planted Raft bugs, Figure 8 among them: the tests must catch each |
+| Differential | `Dict` and `List` against `dict` and `list` on random operations |
+| Integration | Real clusters over TCP and real processes: failover, restarts, locks, `clusterio run` |
+| Docs | Every Python example in this README and the docs runs |
 
-```sh
-make check      # lint, types, the model check, the tests
-make mutants    # each planted bug must be caught
-make spec-deep  # a larger model, before a release
-```
+Read more in [Correctness](https://clusterio.julin.ai/correctness/).
 
 ## Status
 
-Alpha. The API may change before 1.0. The design is in
-[docs/design.md](docs/design.md).
+Alpha: the API may change before 1.0. Membership is fixed, the log is not
+compacted, and traffic between nodes is neither authenticated nor
+encrypted, so run it on a network you trust.
+
+## Contributing
+
+```sh
+git clone https://github.com/soasme/clusterio && cd clusterio
+uv sync
+make check      # ruff, ty, the model check, the tests
+make mutants    # each planted bug must be caught
+make docs       # build the site into build/site
+```
+
+A change to Raft starts in the specification: see [AGENTS.md](AGENTS.md).
+Bugs and ideas are welcome as
+[issues](https://github.com/soasme/clusterio/issues).
 
 ## License
 
