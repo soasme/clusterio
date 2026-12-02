@@ -39,7 +39,7 @@ class Nodes:
     def __init__(self, tmp: Path, size: int = 3):
         self.tmp = tmp
         names = "abcde"[:size]
-        self.peers = {n: f"127.0.0.1:{p}" for n, p in zip(names, free_ports(size))}
+        self.peers = {n: f"127.0.0.1:{p}" for n, p in zip(names, free_ports(size), strict=True)}
         self.nodes: dict[str, Cluster] = {}
         for n in names:
             self.start(n)
@@ -209,7 +209,7 @@ def main():
 def test_clusterio_run_starts_an_app_on_every_node(tmp_path: Path) -> None:
     (tmp_path / "app.py").write_text(textwrap.dedent(APP))
     ports = free_ports(3)
-    peers = ",".join(f"{n}=127.0.0.1:{p}" for n, p in zip("abc", ports))
+    peers = ",".join(f"{n}=127.0.0.1:{p}" for n, p in zip("abc", ports, strict=True))
     procs = [
         subprocess.Popen(
             [sys.executable, "-m", "clusterio.cli", "run", "app:main"],
@@ -222,7 +222,7 @@ def test_clusterio_run_starts_an_app_on_every_node(tmp_path: Path) -> None:
         for n in "abc"
     ]
     outs = [p.communicate(timeout=30) for p in procs]
-    for p, (out, err) in zip(procs, outs):
+    for p, (out, err) in zip(procs, outs, strict=True):
         assert p.returncode == 0, err
         assert "seen {" in out
         assert "clusterio: node" in err

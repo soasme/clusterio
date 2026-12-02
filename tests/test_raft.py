@@ -116,7 +116,11 @@ class Sim:
                 self.apply(n)
             self.check()
             leader = next((n for n in self.nodes.values() if n.role == "leader"), None)
-            if leader and leader.log[-1][0] == leader.term and all(n.applied == len(leader.log) for n in self.nodes.values()):
+            if (
+                leader
+                and leader.log[-1][0] == leader.term
+                and all(n.applied == len(leader.log) for n in self.nodes.values())
+            ):
                 return
             self.now += TICK
             for n in self.nodes.values():
@@ -151,11 +155,7 @@ def test_shared_decisions_are_raft_tla() -> None:
     for size in range(1, 5):
         for log_length in range(0, 4):
             for match in itertools.product(range(0, log_length + 1), repeat=size - 1):
-
-                def agree(index: int) -> bool:
-                    return spec.is_quorum(1 + sum(m >= index for m in match), size)
-
-                indexes = [i for i in range(1, log_length + 1) if agree(i)]
+                indexes = [i for i in range(1, log_length + 1) if spec.is_quorum(1 + sum(m >= i for m in match), size)]
                 expected = max(indexes, default=0)
                 assert spec.agreed_index([log_length, *match]) == expected
 
