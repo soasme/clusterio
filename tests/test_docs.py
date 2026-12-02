@@ -1,4 +1,4 @@
-"""The README's examples and examples/ run."""
+"""The examples in the README and docs/, and examples/, run; the docs site builds."""
 
 from __future__ import annotations
 
@@ -20,7 +20,10 @@ def python_blocks(*docs: str) -> list[str]:
     return [block for doc in docs for block in re.findall(r"```python\n(.*?)```", (ROOT / doc).read_text(), re.S)]
 
 
-@pytest.mark.parametrize("block", python_blocks("README.md", "docs/design.md"))
+DOCS = ["README.md", *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "docs").glob("*.md"))]
+
+
+@pytest.mark.parametrize("block", python_blocks(*DOCS))
 def test_doc_python_runs(block: str, tmp_path: Path) -> None:
     (tmp_path / "snippet.py").write_text(block)
     done = subprocess.run(
@@ -32,6 +35,14 @@ def test_doc_python_runs(block: str, tmp_path: Path) -> None:
         timeout=60,
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_docs_site_builds(tmp_path: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "build_docs.py"), str(tmp_path)], capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "quickstart" / "index.html").exists() and (tmp_path / "llms-full.txt").exists()
 
 
 def run(app: str, tmp_path: Path, **env: str) -> subprocess.Popen[str]:

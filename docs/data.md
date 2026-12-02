@@ -1,0 +1,102 @@
+# Shared data
+
+Three constructors are named after the builtins they mirror, and two
+functions after the `os` functions a file store needs. A name refers to the
+same data on every node: `clusterio.dict("users")` on host A and on host B
+is one dict.
+
+| Name | Behaves like | Holds |
+| --- | --- | --- |
+| `clusterio.dict(name)` | `dict` (`collections.abc.MutableMapping`) | `str` keys, JSON values |
+| `clusterio.list(name)` | `list` (`collections.abc.MutableSequence`) | JSON values |
+| `clusterio.open(path, mode="r", encoding=None)` | `open` | bytes; modes `r`, `w`, `a`, each with or without `b` |
+| `clusterio.listdir(path="")` | `os.listdir` | names under `path` |
+| `clusterio.remove(path)` | `os.remove` | |
+
+## dict
+
+```python
+import clusterio
+
+users = clusterio.dict("users")
+users["ada"] = {"lang": "python", "since": 1843}
+users.setdefault("grace", {"lang": "cobol"})
+print(users.get("ada"), len(users), sorted(users))
+users.update(alan={"lang": "logic"})
+users.pop("alan")
+del users["grace"]
+```
+
+Every method of `dict` works, because `Dict` is a `MutableMapping`. `pop`,
+`setdefault`, `update` and `clear` each run as one step on every node.
+
+## list
+
+```python
+import clusterio
+
+jobs = clusterio.list("jobs")
+jobs.extend([{"id": 1}, {"id": 2}])
+jobs.append({"id": 3})
+first = jobs.pop(0)
+print(first, jobs[0], jobs[-1], len(jobs))
+jobs.insert(0, {"id": 0})
+jobs[1] = {"id": 2, "retry": True}
+```
+
+`List` is a `MutableSequence`: indexing, slicing for reads, `append`,
+`extend`, `insert`, `pop`, `remove` and the rest. `pop` is atomic, so two
+workers that pop the same list never get the same item.
+
+## Files
+
+```python
+import clusterio
+
+with clusterio.open("reports/today.txt", "w") as f:
+    f.write("hello\n")
+with clusterio.open("reports/today.txt", "a") as f:
+    f.write("world\n")
+with clusterio.open("reports/today.txt") as f:
+    print(f.read())
+
+with clusterio.open("images/dot.bin", "wb") as f:
+    f.write(b"\x89PNG")
+
+print(clusterio.listdir("reports"))      # ['today.txt']
+clusterio.remove("reports/today.txt")
+```
+
+A file is written when it is closed: everything written to it becomes one
+write to the cluster. `listdir` lists the names directly under a directory,
+as `os.listdir` does; directories exist while they hold a file.
+
+## Values
+
+A JSON value is `None`, `bool`, `int`, `float`, `str`, or a `list` or `dict`
+(with `str` keys) of JSON values. A tuple comes back as a list.
+
+A value read out is a copy, as with `shelve`:
+
+```python
+import clusterio
+
+users = clusterio.dict("users")
+users["ada"] = {"lang": "python"}
+users["ada"]["lang"] = "go"              # changes a copy
+assert users["ada"]["lang"] == "python"
+
+ada = users["ada"]
+ada["lang"] = "go"
+users["ada"] = ada                        # write the whole value back
+```
+
+A read followed by a write is two steps, and another node may write in
+between. When that matters, use a [transaction](transactions.md).
+
+## Errors
+
+An operation that fails raises what Python raises: `KeyError`, `IndexError`,
+`FileNotFoundError`, `TypeError` for a value that is not JSON. A write that
+cannot reach a majority of the nodes raises `clusterio.Unavailable`; see
+[Consistency](consistency.md).

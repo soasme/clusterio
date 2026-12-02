@@ -1,11 +1,11 @@
-.PHONY: check lint types spec test mutants spec-deep
+.PHONY: check lint types spec test mutants spec-deep docs deploy-docs
 
 # Everything a change must pass.
 check: lint types spec test
 
 lint:
-	uv run ruff check src tests
-	uv run ruff format --check src tests
+	uv run ruff check src tests scripts
+	uv run ruff format --check src tests scripts
 
 types:
 	uv run ty check src
@@ -24,3 +24,18 @@ mutants:
 # A larger model: minutes, not seconds. Run before a release.
 spec-deep:
 	uv run tanny check --workers 4 --root src tests/specs/raft_deep.py
+
+# The documentation site, https://clusterio.julin.ai, from docs/*.md.
+DOCS_DIR := build/site
+DOCS_REMOTE ?= $(shell git remote get-url origin)
+
+docs:
+	python3 scripts/build_docs.py $(DOCS_DIR)
+
+deploy-docs: docs
+	@sha=$$(git rev-parse --short HEAD); \
+	name="$${GIT_AUTHOR_NAME:-$$(git config user.name)}"; \
+	email="$${GIT_AUTHOR_EMAIL:-$$(git config user.email)}"; \
+	cd $(DOCS_DIR) && git init -q -b gh-pages && git add -A && \
+	git -c user.name="$$name" -c user.email="$$email" commit -qm "Deploy docs at $$sha" && \
+	git push -qf "$(DOCS_REMOTE)" gh-pages
