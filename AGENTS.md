@@ -32,3 +32,8 @@ and speed are features.
 * Every code example in README.md and docs/ runs: `tests/test_docs.py`.
 * The library has one runtime dependency, `temporal-typing`. Development
   tools live in the `dev` dependency group.
+* Release with `python scripts/bumpversion.py patch|minor|major` (add `-y`
+  to commit, tag and push). The `vX.Y.Z` tag runs
+  .github/workflows/release.yml, which runs `make check` and publishes to
+  PyPI from the `pypi` environment. Run `make mutants` and `make spec-deep`
+  before a release.
