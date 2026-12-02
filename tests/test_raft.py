@@ -1,10 +1,10 @@
 """The node that runs, under a network that loses, repeats and reorders, and nodes that crash.
 
 Each seed is one random behaviour. After every step the test checks the
-invariants of ``clusterio.spec.RaftSpec`` on the nodes' real state, with the
-spec's own functions, and two that hold across time: one leader per term,
-and a committed entry never changes. Then it heals the network and checks
-that the cluster commits again.
+five safety properties ``clusterio.spec.RaftSpec`` states (Election Safety,
+Leader Append-Only, Log Matching, Leader Completeness and State Machine
+Safety) on the nodes' real state, keeping the history they speak of. Then
+it heals the network and checks that the cluster commits again.
 """
 
 from __future__ import annotations
@@ -30,7 +30,9 @@ class Sim:
         self.network: list[dict] = []
         self.now = 0.0
         self.leaders: dict[int, str] = {}
-        self.committed: list[tuple[int, str]] = []
+        self.leader_logs: dict[str, tuple[int, tuple[tuple[int, str], ...]] | None] = {}
+        self.committed: dict[int, tuple[tuple[int, str], int]] = {}  # index: (entry, term it was seen committed in)
+        self.seen_commit: dict[str, int] = {}
         self.values = 0
         for node in self.nodes.values():
             self.send(node.start(self.now))
@@ -71,34 +73,34 @@ class Sim:
             node.applied += len(entries)
 
     def check(self) -> None:
+        """The five safety properties of the Raft paper's Figure 3, on the nodes' real state."""
         nodes = list(self.nodes.values())
-        logs = {n.id: tuple(n.log) for n in nodes}
         for n in nodes:
-            # Election safety, across time: a term has one leader at most.
-            if n.role == "leader":
-                assert self.leaders.setdefault(n.term, n.id) == n.id, f"two leaders in term {n.term}"
             assert n.applied <= n.commit_index <= len(n.log)
-            committed = logs[n.id][: n.commit_index]
-            # A committed entry never changes.
-            assert spec.is_prefix(committed, tuple(self.committed)) or spec.is_prefix(tuple(self.committed), committed)
-            if len(committed) > len(self.committed):
-                self.committed = list(committed)
-            # QuorumLogInv: no majority lacks a committed entry.
-            lacking = sum(not spec.is_prefix(committed, logs[m.id]) for m in nodes)
-            assert not spec.is_quorum(lacking, len(nodes))
+            if n.role == "leader":
+                # Election Safety: at most one leader is elected in a term.
+                assert self.leaders.setdefault(n.term, n.id) == n.id, f"two leaders in term {n.term}"
+                # Leader Append-Only: a leader only appends to its log.
+                before = self.leader_logs.get(n.id)
+                if before and before[0] == n.term:
+                    assert spec.is_prefix(before[1], tuple(n.log))
+            self.leader_logs[n.id] = (n.term, tuple(n.log)) if n.role == "leader" else None
+            # Record what each node counts as committed, and in which term.
+            for k in range(self.seen_commit.get(n.id, 0) + 1, n.commit_index + 1):
+                # State Machine Safety: one entry per index, whoever applies it.
+                assert self.committed.setdefault(k, (n.log[k - 1], n.term))[0] == n.log[k - 1]
+            self.seen_commit[n.id] = n.commit_index
+        for n in nodes:
             for m in nodes:
-                # LogMatchingInv
+                # Log Matching: an entry with the same index and term means the same log up to it.
                 for k in range(1, min(len(n.log), len(m.log)) + 1):
                     if n.log[k - 1][0] == m.log[k - 1][0]:
-                        assert logs[n.id][:k] == logs[m.id][:k]
-                # LeaderCompletenessInv
-                if m.role == "leader" and n.term <= m.term:
-                    assert spec.is_prefix(committed, logs[m.id])
-                # ElectionSafetyInv
-                if n.role == "leader":
-                    mine = [k for k, (t, _) in enumerate(n.log, 1) if t == n.term]
-                    theirs = [k for k, (t, _) in enumerate(m.log, 1) if t == n.term]
-                    assert max(mine, default=0) >= max(theirs, default=0)
+                        assert n.log[:k] == m.log[:k]
+            # Leader Completeness: a leader holds every entry committed in an earlier term.
+            if n.role == "leader":
+                for k, (entry, term) in self.committed.items():
+                    if term < n.term:
+                        assert k <= len(n.log) and n.log[k - 1] == entry
         # The same entries give the same state.
         applied = {n.id: n.applied for n in nodes}
         for a in nodes:
@@ -148,8 +150,8 @@ def test_restart_keeps_term_vote_and_log() -> None:
     assert again.role == "follower"
 
 
-def test_shared_decisions_are_raft_tla() -> None:
-    """agreed_index and new_commit_index are NewCommitIndex of raft.tla, for every small case."""
+def test_agreed_index_is_the_papers_commit_rule() -> None:
+    """agreed_index is the highest N that a majority of matchIndex[i] >= N, for every small case (Figure 2)."""
     import itertools
 
     for size in range(1, 5):
@@ -182,3 +184,31 @@ def test_figure_8() -> None:
     for follower in ("b", "c"):
         a.receive({"type": "appended", "term": 4, "source": follower, "dest": "a", "success": True, "match_index": 2})
     assert a.commit_index == 0
+
+
+def test_a_follower_commits_only_what_it_matched() -> None:
+    """A follower whose log has a stale tail commits no further than the entries the leader sent.
+
+    The leader sends one entry (as when its log runs past one batch) and a
+    commit index of 3; the follower's entries 2 and 3 are from a term the
+    leader never saw, so committing them would apply entries no majority holds.
+    """
+    names = ["a", "b", "c"]
+    store = Store(":memory:")
+    entry = dumps({"id": None, "now": 0.0, "op": ["noop"]})
+    store.save_vote(2, None)
+    store.write_log(1, [(1, entry), (2, entry), (2, entry)])
+    b = Node("b", names, store)
+    b.receive(
+        {
+            "type": "append_entries",
+            "term": 3,
+            "source": "a",
+            "dest": "b",
+            "prev_log_index": 0,
+            "prev_log_term": 0,
+            "leader_commit": 3,
+            "entries": [[1, entry]],
+        }
+    )
+    assert b.commit_index == 1

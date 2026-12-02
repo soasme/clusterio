@@ -40,7 +40,7 @@ class Node:
         self.size = len(members)
         self.store = store
         self.rng = rng or random.Random()
-        self.term: int = store.meta("term", 1)
+        self.term: int = store.meta("term", 0)
         self.voted_for: str | None = store.meta("voted_for")
         self.log: list[tuple[int, str]] = store.entries()
         self.applied: int = store.meta("applied", 0)
@@ -131,7 +131,7 @@ class Node:
             "append_entries",
             prev_log_index=nxt - 1,
             prev_log_term=max(self.term_at(nxt - 1), 0),
-            commit_index=min(self.commit_index, nxt - 1 + len(entries)),
+            leader_commit=self.commit_index,
             entries=entries,
         )
 
@@ -201,8 +201,7 @@ class Node:
                 del self.log[at:]
                 self.log.extend(tail)
                 break
-        if m["commit_index"] > self.commit_index:
-            self.commit_index = m["commit_index"]
+        self.commit_index = spec.follower_commit_index(self.commit_index, m["leader_commit"], prev + len(entries))
         return [self._message(m["source"], "appended", success=True, match_index=prev + len(entries))]
 
     def handle_appended(self, m: Message) -> list[Message]:
