@@ -8,6 +8,10 @@ nodes keep a log with Raft and apply it to SQLite. It is pure Python, with
 no server to run and no dependency outside the standard library except
 [Temporal Typing](https://github.com/soasme/temporal-typing).
 
+```sh
+pip install clusterio        # or: uv add clusterio
+```
+
 ```python
 import clusterio
 
