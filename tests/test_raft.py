@@ -158,3 +158,27 @@ def test_shared_decisions_are_raft_tla() -> None:
                 indexes = [i for i in range(1, log_length + 1) if agree(i)]
                 expected = max(indexes, default=0)
                 assert spec.agreed_index([log_length, *match]) == expected
+
+
+def test_figure_8() -> None:
+    """Raft's Figure 8: a leader must not commit an entry of an earlier term by counting replicas.
+
+    a leads term 4 with a log of terms (1, 2). a, b and c hold the term-2
+    entry, a majority of five; e holds a term-3 entry at the same index, so
+    e can still win an election with the votes of c, d and e, and replace it.
+    """
+    names = ["a", "b", "c", "d", "e"]
+    stores = {x: Store(":memory:") for x in names}
+    entry = dumps({"id": None, "now": 0.0, "op": ["noop"]})
+    logs = {"a": [1, 2], "b": [1, 2], "c": [1, 2], "d": [1], "e": [1, 3]}
+    for x, terms in logs.items():
+        stores[x].save_vote(3, None)
+        stores[x].write_log(1, [(t, entry) for t in terms])
+    a = Node("a", names, stores["a"])
+    a.timeout()
+    for voter in ("b", "c"):
+        a.receive({"type": "vote", "term": 4, "source": voter, "dest": "a", "granted": True})
+    assert a.role == "leader" and a.term == 4
+    for follower in ("b", "c"):
+        a.receive({"type": "appended", "term": 4, "source": follower, "dest": "a", "success": True, "match_index": 2})
+    assert a.commit_index == 0
