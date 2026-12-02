@@ -1,9 +1,10 @@
 # Design
 
-clusterio shares Python data between hosts. Each host runs a node; the
+clusterio is for building distributed applications in Python: a key-value
+store like etcd, a work queue, a cron scheduler. Each host runs a node; the
 nodes keep one replicated log with Raft and apply it to a local SQLite
-database. Code reads and writes the data through the types it already
-knows: `dict`, `list` and `open`.
+database. Code shares data through the types it already knows (`dict`,
+`list` and `open`) and coordinates through transactions and locks.
 
 ## 1. The API
 
@@ -27,8 +28,8 @@ clusterio.listdir("reports")             # ['today.txt']
 clusterio.remove("reports/today.txt")
 ```
 
-That is the whole surface: three constructors named after the builtins they
-mirror, and the two `os` functions a file store needs. Each name refers to
+Three constructors are named after the builtins they mirror, and two
+functions after the `os` functions a file store needs. Each name refers to
 the same data on every node: `clusterio.dict("users")` on host A and on
 host B is one dict.
 
@@ -46,8 +47,50 @@ A JSON value is `None`, `bool`, `int`, `float`, `str`, or a `list` or
 A value read out is a copy: `users["ada"]["lang"] = "go"` changes the copy,
 not the shared dict. Write the whole value back, as with `shelve`.
 
-A list index or a file write that fails raises what Python raises:
-`KeyError`, `IndexError`, `FileNotFoundError`.
+An operation that fails raises what Python raises: `KeyError`,
+`IndexError`, `FileNotFoundError`.
+
+### Coordination
+
+Sharing data is not enough to build a distributed system: two nodes that
+read, decide and write can both decide. One general tool closes the gap.
+
+```python
+@clusterio.transaction
+def claim(job_id, worker):
+    owners = clusterio.dict("owners")
+    if job_id in owners:
+        return False
+    owners[job_id] = {"worker": worker, "at": clusterio.now()}
+    return True
+```
+
+A **transaction** is a function that runs as one log entry: every node runs
+it, in log order, with the same arguments, against the same state, so every
+node gets the same result. Inside it, the containers and files read and
+write that state directly, and `clusterio.now()` is the time stamped on the
+entry. An exception undoes its writes and reaches the caller. Compare-and-set,
+claim-once, counters and leases are a few lines each.
+
+A transaction is named by `module:qualname`, so every node must have its
+code, as every node of a `clusterio run app` does. A node that cannot find
+one stops applying the log rather than diverge.
+
+A **lock** is the lease most applications want, built from a transaction:
+
+```python
+with clusterio.lock("scheduler", ttl=10):
+    ...
+```
+
+It is used as `threading.Lock`. A holder renews it every `ttl / 3`; if it
+dies or loses the majority, the lock lapses after `ttl`.
+
+| Name | Behaves like | |
+| --- | --- | --- |
+| `@clusterio.transaction` | a function | runs atomically on every node |
+| `clusterio.lock(name, ttl=10)` | `threading.Lock` | held by one holder at a time |
+| `clusterio.now()` | `time.time()` | in a transaction, the entry's time |
 
 ## 2. Configuration is not code
 
@@ -75,8 +118,8 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001", "b": "127.0.0.1:7002"}, dat
     cluster.dict("users")["ada"] = 1
 ```
 
-A `Cluster` has the same five methods as the module, and `close()`.
-An argument left out falls back to its environment variable.
+A `Cluster` has the same functions as methods, and `close()`. An argument
+left out falls back to its environment variable.
 
 ## 4. The command line
 
@@ -94,9 +137,10 @@ stops the node when the function returns, or on Ctrl-C when there is none.
 
 - **Writes are linearizable.** Every write is a Raft log entry. A write
   returns when the entry is committed and applied on the node that made it.
-- **Each operation is atomic.** `list.pop`, `dict.pop`, `dict.setdefault`
-  and `dict.update` run as one step on every node. A read followed by a
-  write (`d[k] = d[k] + 1`) is two steps.
+- **Each operation is atomic.** `list.pop`, `dict.pop`, `dict.setdefault`,
+  `dict.update`, a file write and a transaction each run as one step on
+  every node. A read followed by a write (`d[k] = d[k] + 1`) is two steps;
+  put them in a transaction.
 - **Reads are local.** A read is a SQLite query on the node's own copy, with
   no network round trip. It sees every write its node made, and may lag
   writes from other nodes by the replication delay.
@@ -122,11 +166,18 @@ user code ── Dict / List / File ── Cluster ──┬── reads ──�
   calls the same functions as the running node, and
   [Tanny](https://github.com/soasme/tanny) checks its invariants: election
   safety, log matching, leader completeness and committed-log agreement.
+  Tanny can only call a function from the module of the spec that calls
+  it, so the shared functions and the spec live in one module.
 - `clusterio.raft` is the node: the spec's actions as methods that take a
   message and return the messages to send. It does no I/O.
 - `clusterio.store` is SQLite: the Raft term, vote and log, and the tables
   the log is applied to. An entry and the index it was applied at commit in
-  one transaction, so a restart never applies an entry twice.
+  one transaction, so a restart never applies an entry twice. Each entry
+  carries a request id; a write sent again after a lost reply is applied
+  once.
+- `clusterio.data` holds the types user code sees. Inside a transaction they
+  read and write the entry being applied; outside it they read the node's
+  copy and append to the log.
 - `clusterio.net` moves length-prefixed JSON frames over TCP.
 - A background thread runs the node and the network with `asyncio`. A write
   waits on a future; a read opens the database from the caller's thread.
