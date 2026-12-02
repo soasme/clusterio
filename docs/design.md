@@ -172,8 +172,9 @@ user code ── Dict / List / File ── Cluster ──┬── reads ──�
   calls the same functions as the running node, and
   [Tanny](https://github.com/soasme/tanny) checks its invariants: election
   safety, log matching, leader completeness and committed-log agreement.
-  Tanny can only call a function from the module of the spec that calls
-  it, so the shared functions and the spec live in one module.
+  Tanny 0.3 can only call a function from the module of the spec that calls
+  it ([soasme/tanny#1](https://github.com/soasme/tanny/issues/1)), so the
+  shared functions and the spec live in one module.
 - `clusterio.raft` is the node: the spec's actions as methods that take a
   message and return the messages to send. It does no I/O.
 - `clusterio.store` is SQLite: the Raft term, vote and log, and the tables
