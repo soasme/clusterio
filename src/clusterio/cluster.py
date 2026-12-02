@@ -72,7 +72,8 @@ class Cluster:
 
         self._boot = secrets.token_hex(6)
         self._seq = itertools.count()
-        self._pending: dict[str, tuple[str, concurrent.futures.Future[Any], float]] = {}
+        # Writes not applied yet: entry, future, when to send again, and the term this node appended it in as leader.
+        self._pending: dict[str, tuple[str, concurrent.futures.Future[Any], float, int | None]] = {}
         self._readers = threading.local()
         self._halted = False
         self._loop = asyncio.new_event_loop()
@@ -195,10 +196,10 @@ class Cluster:
             await asyncio.sleep(TICK)
             now = time.monotonic()
             self._send(self.raft.tick(now))
-            for rid, (entry, future, due) in list(self._pending.items()):
+            for rid, (entry, future, due, appended) in list(self._pending.items()):
                 if future.done():
                     del self._pending[rid]
-                elif now >= due:
+                elif now >= due and not (self.raft.role == "leader" and appended == self.raft.term):
                     self._forward(rid, entry, future)
             self._apply()
 
@@ -222,8 +223,9 @@ class Cluster:
 
     def _forward(self, rid: str, entry: str, future: concurrent.futures.Future[Any]) -> None:
         """Send an entry to the leader, or append it if this node leads; try again after RETRY."""
-        self._pending[rid] = (entry, future, time.monotonic() + RETRY)
-        if self.raft.propose([entry]):
+        appended = self.raft.propose([entry])
+        self._pending[rid] = (entry, future, time.monotonic() + RETRY, self.raft.term if appended else None)
+        if appended:
             self._send(self.raft.replicate())
         elif self.raft.leader and self.transport:
             self.transport.send({"type": "forward", "term": self.raft.term, "dest": self.raft.leader, "entry": entry})
