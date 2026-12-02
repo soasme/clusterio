@@ -13,7 +13,7 @@ two_servers = Model(
     constants={"n": 2, "values": frozenset({1})},
     domains={int: range(0, 8)},
     state_constraint=lambda s: (
-        all(s.current_term[i] <= 3 and len(s.log[i]) <= 2 for i in (1, 2)) and len(s.messages) <= 8
+        all(s.current_term[i] <= 3 and len(s.log[i]) <= 2 for i in (1, 2)) and len(s.network) <= 8
     ),
     check_deadlock=False,
 )

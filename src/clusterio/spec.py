@@ -1,34 +1,52 @@
 """Raft, as clusterio runs it, written with Temporal Typing.
 
-The functions at the top are the decisions of Raft over plain integers.
-``clusterio.raft`` calls them to run a node, and ``RaftSpec`` calls them to
-describe every node and the network at once, so the model checker checks
-the code the nodes run. ``tests/specs`` holds the models Tanny checks.
+The functions at the top are Raft's decisions over plain integers, the rules
+of Figure 2 of the Raft paper (Ongaro and Ousterhout, "In Search of an
+Understandable Consensus Algorithm", 2014). ``clusterio.raft`` calls them to
+run a node; ``RaftSpec`` calls them to describe every node and the network
+at once, so the model checker checks the decisions the nodes make.
+``tests/specs`` holds the models Tanny checks.
 
-``RaftSpec`` follows canonical/raft-tla (raft.tla, © 2026 Canonical Ltd.,
-CC BY-NC-SA 4.0, https://github.com/canonical/raft-tla), action for action
-and invariant for invariant. In it, servers are ``1..n``, ``NIL`` is no
-server, a log entry is ``(term, value)``, and a message is a tuple of
-integers whose first item is its type:
+``RaftSpec`` states the five safety properties of the paper's Figure 3:
+Election Safety, Leader Append-Only, Log Matching, Leader Completeness and
+State Machine Safety. Two ghost variables keep the history they speak of:
+``elected``, each ``(term, server)`` that won an election, and
+``committed``, each ``(index, term, value, commit_term)`` a server has
+counted as committed.
 
-    (REQUEST_VOTE,      term, source, dest, last_log_term, last_log_index)
-    (VOTE,              term, source, dest, granted)
-    (APPEND_ENTRIES,    term, source, dest, prev_log_index, prev_log_term, commit_index, *entry)
-    (APPENDED,          term, source, dest, success, match_index)
+In the model, servers are ``1..n``, ``NIL`` is no server, a log entry is
+``(term, value)``, and a message is a tuple of integers whose first item is
+its type:
 
-As in raft.tla, the network is a set that only grows: a message may be
-lost, delayed, reordered or delivered more than once. ``messages`` keeps
-the set in the order it was sent, so that an action can pick a message by
-its position.
+    (REQUEST_VOTE,   term, source, dest, last_log_term, last_log_index)
+    (VOTE,           term, source, dest, granted)
+    (APPEND_ENTRIES, term, source, dest, prev_log_index, prev_log_term, leader_commit, *entry)
+    (APPENDED,       term, source, dest, success, match_index)
+
+A sent message stays in ``network`` and may be received any number of
+times, or never: the network may lose, repeat, delay and reorder.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Literal, Protocol
 
-from temporal_typing import Action, Constant, Init, Invariant, Pure, Requires, State, implies, prime, spec
+from temporal_typing import (
+    Action,
+    ActionInvariant,
+    Constant,
+    Ghost,
+    Init,
+    Invariant,
+    Pure,
+    Requires,
+    State,
+    implies,
+    prime,
+    spec,
+)
 
-# Decisions shared with clusterio.raft.
+# Decisions shared with clusterio.raft: the rules of the paper's Figure 2.
 
 
 def is_quorum(count: int, size: int) -> bool:
@@ -37,7 +55,7 @@ def is_quorum(count: int, size: int) -> bool:
 
 
 def log_up_to_date(last_log_term: int, last_log_index: int, my_last_term: int, my_last_index: int) -> bool:
-    """Whether a candidate's log is at least as up to date as mine."""
+    """Whether a candidate's log is at least as up to date as mine (§5.4.1)."""
     return last_log_term > my_last_term or (last_log_term == my_last_term and last_log_index >= my_last_index)
 
 
@@ -47,13 +65,18 @@ def grant_vote(term: int, current_term: int, log_ok: bool, free: bool) -> bool:
 
 
 def append_log_ok(prev_log_index: int, prev_log_term: int, my_term_at_prev: int) -> bool:
-    """Whether my log matches the leader's at ``prev_log_index``; ``my_term_at_prev`` is -1 past my log's end."""
+    """Whether my log holds the leader's entry at ``prev_log_index``; ``my_term_at_prev`` is -1 past my log's end."""
     return prev_log_index == 0 or my_term_at_prev == prev_log_term
 
 
 def must_write(log_length: int, prev_log_index: int, my_term_at_next: int, entry_term: int) -> bool:
-    """Whether an entry after ``prev_log_index`` must replace my log from there on."""
+    """Whether an entry after ``prev_log_index`` is new or conflicts, so my log is replaced from there on."""
     return log_length == prev_log_index or my_term_at_next != entry_term
+
+
+def follower_commit_index(commit_index: int, leader_commit: int, last_new_index: int) -> int:
+    """A follower commits up to the leader's commit index, within what it has just matched."""
+    return max(commit_index, min(leader_commit, last_new_index))
 
 
 def agreed_index(acks: list[int]) -> int:
@@ -62,8 +85,8 @@ def agreed_index(acks: list[int]) -> int:
 
 
 def new_commit_index(agreed: int, agreed_term: int, current_term: int, commit_index: int) -> int:
-    """A leader commits only entries of its own term."""
-    return agreed if agreed > 0 and agreed_term == current_term else commit_index
+    """A leader counts replicas only of an entry of its own term (§5.4.2)."""
+    return agreed if agreed > commit_index and agreed_term == current_term else commit_index
 
 
 def next_index_after_reject(next_index: int, match_index: int) -> int:
@@ -96,116 +119,97 @@ def term_at(log: Log, index: int) -> int:
     return log[index - 1][0] if 1 <= index <= len(log) else -1
 
 
-def last_index_of_term(log: Log, term: int) -> int:
-    return max([0, *[n for n in range(1, len(log) + 1) if log[n - 1][0] == term]])
-
-
 def is_prefix(prefix: Log, log: Log) -> bool:
     return len(prefix) <= len(log) and log[: len(prefix)] == prefix
 
 
-def send(messages: tuple[Message, ...], new: list[Message]) -> tuple[Message, ...]:
-    sent = list(messages)
+def send(network: tuple[Message, ...], new: list[Message]) -> tuple[Message, ...]:
+    sent = list(network)
     for m in new:
         if m not in sent:
             sent.append(m)
     return tuple(sent)
 
 
-def leader_commit_index(n: int, i: int, term: int, log: Log, commit_index: int, match: dict[int, int]) -> int:
-    agreed = agreed_index([len(log) if k == i else match[k] for k in servers(n)])
-    return new_commit_index(agreed, term_at(log, agreed), term, commit_index)
-
-
-def append_entries_message(n: int, i: int, j: int, term: int, log: Log, commit_index: int, next_index: int) -> Message:
-    prev = next_index - 1
-    last = min(len(log), next_index)
-    entry = log[next_index - 1] if next_index <= last else ()
-    return (APPEND_ENTRIES, term, i, j, prev, max(term_at(log, prev), 0), min(commit_index, last), *entry)
-
-
 @spec(
     init=Init(
         lambda s: (
-            s.messages == ()
-            and s.current_term == {i: 1 for i in servers(s.n)}
-            and s.role == {i: "follower" for i in servers(s.n)}
+            s.current_term == {i: 0 for i in servers(s.n)}
             and s.voted_for == {i: NIL for i in servers(s.n)}
-            and s.votes_responded == {i: frozenset() for i in servers(s.n)}
-            and s.votes_granted == {i: frozenset() for i in servers(s.n)}
-            and s.next_index == {i: {j: 1 for j in servers(s.n)} for i in servers(s.n)}
-            and s.match_index == {i: {j: 0 for j in servers(s.n)} for i in servers(s.n)}
             and s.log == {i: () for i in servers(s.n)}
             and s.commit_index == {i: 0 for i in servers(s.n)}
+            and s.role == {i: "follower" for i in servers(s.n)}
+            and s.votes == {i: frozenset() for i in servers(s.n)}
+            and s.next_index == {i: {j: 1 for j in servers(s.n)} for i in servers(s.n)}
+            and s.match_index == {i: {j: 0 for j in servers(s.n)} for i in servers(s.n)}
+            and s.network == ()
+            and s.elected == frozenset()
+            and s.committed == frozenset()
         )
     ),
-    send_invariant=Invariant(lambda s: all(m[1] <= s.current_term[m[2]] and m[2] != m[3] for m in s.messages)),
-    log_inv=Invariant(
-        lambda s: all(
-            is_prefix(s.log[i][: s.commit_index[i]], s.log[j][: s.commit_index[j]])
-            or is_prefix(s.log[j][: s.commit_index[j]], s.log[i][: s.commit_index[i]])
-            for i in servers(s.n)
-            for j in servers(s.n)
-        )
-    ),
-    more_than_one_leader_inv=Invariant(
-        lambda s: all(
-            implies(
-                s.current_term[i] == s.current_term[j] and s.role[i] == "leader" and s.role[j] == "leader",
-                i == j,
-            )
-            for i in servers(s.n)
-            for j in servers(s.n)
-        )
-    ),
-    election_safety_inv=Invariant(
+    # At most one leader can be elected in a given term.
+    election_safety=Invariant(lambda s: all(implies(a[0] == b[0], a[1] == b[1]) for a in s.elected for b in s.elected)),
+    # A leader never overwrites or deletes entries in its log; it only appends.
+    leader_append_only=ActionInvariant(
         lambda s: all(
             implies(
-                s.role[i] == "leader",
-                last_index_of_term(s.log[i], s.current_term[i]) >= last_index_of_term(s.log[j], s.current_term[i]),
+                s.role[i] == "leader"
+                and prime(s.role[i]) == "leader"
+                and prime(s.current_term[i]) == s.current_term[i],
+                is_prefix(s.log[i], prime(s.log[i])),
             )
             for i in servers(s.n)
-            for j in servers(s.n)
         )
     ),
-    log_matching_inv=Invariant(
+    # If two logs contain an entry with the same index and term, the logs are identical up to that index.
+    log_matching=Invariant(
         lambda s: all(
-            implies(s.log[i][n - 1][0] == s.log[j][n - 1][0], s.log[i][:n] == s.log[j][:n])
+            implies(s.log[i][k - 1][0] == s.log[j][k - 1][0], s.log[i][:k] == s.log[j][:k])
             for i in servers(s.n)
             for j in servers(s.n)
-            for n in range(1, min(len(s.log[i]), len(s.log[j])) + 1)
+            for k in range(1, min(len(s.log[i]), len(s.log[j])) + 1)
         )
     ),
-    quorum_log_inv=Invariant(
-        lambda s: all(
-            not is_quorum(len([j for j in servers(s.n) if not is_prefix(s.log[i][: s.commit_index[i]], s.log[j])]), s.n)
-            for i in servers(s.n)
-        )
-    ),
-    leader_completeness_inv=Invariant(
+    # An entry committed in a term is in the log of every leader of a later term.
+    leader_completeness=Invariant(
         lambda s: all(
             implies(
-                s.role[leader] == "leader" and s.current_term[i] <= s.current_term[leader],
-                is_prefix(s.log[i][: s.commit_index[i]], s.log[leader]),
+                s.role[i] == "leader" and s.current_term[i] > c[3],
+                c[0] <= len(s.log[i]) and s.log[i][c[0] - 1] == (c[1], c[2]),
             )
+            for c in s.committed
             for i in servers(s.n)
-            for leader in servers(s.n)
+        )
+    ),
+    # No two servers apply different entries at the same index: every committed
+    # entry is recorded, and the record holds one entry per index.
+    state_machine_safety=Invariant(
+        lambda s: (
+            all(implies(a[0] == b[0], a[1:3] == b[1:3]) for a in s.committed for b in s.committed)
+            and all(
+                any(c[0] == k and (c[1], c[2]) == s.log[i][k - 1] for c in s.committed)
+                for i in servers(s.n)
+                for k in range(1, s.commit_index[i] + 1)
+            )
         )
     ),
 )
 class RaftSpec(Protocol):
     n: Constant[int]
     values: Constant[frozenset[int]]
-    messages: State[tuple[Message, ...]]
     current_term: State[dict[int, int]]
-    role: State[dict[int, Role]]
     voted_for: State[dict[int, int]]
-    votes_responded: State[dict[int, frozenset[int]]]
-    votes_granted: State[dict[int, frozenset[int]]]
-    next_index: State[dict[int, dict[int, int]]]
-    match_index: State[dict[int, dict[int, int]]]
     log: State[dict[int, Log]]
     commit_index: State[dict[int, int]]
+    role: State[dict[int, Role]]
+    votes: State[dict[int, frozenset[int]]]
+    next_index: State[dict[int, dict[int, int]]]
+    match_index: State[dict[int, dict[int, int]]]
+    network: State[tuple[Message, ...]]
+    elected: Ghost[frozenset[tuple[int, ...]]]
+    committed: Ghost[frozenset[tuple[int, ...]]]
+
+    # A server's own steps.
 
     def restart(
         self, i: int
@@ -215,8 +219,7 @@ class RaftSpec(Protocol):
         Action(
             lambda s, i: (
                 prime(s.role) == {**s.role, i: "follower"}
-                and prime(s.votes_responded) == {**s.votes_responded, i: frozenset()}
-                and prime(s.votes_granted) == {**s.votes_granted, i: frozenset()}
+                and prime(s.votes) == {**s.votes, i: frozenset()}
                 and prime(s.next_index) == {**s.next_index, i: {j: 1 for j in servers(s.n)}}
                 and prime(s.match_index) == {**s.match_index, i: {j: 0 for j in servers(s.n)}}
                 and prime(s.commit_index) == {**s.commit_index, i: 0}
@@ -224,21 +227,20 @@ class RaftSpec(Protocol):
         ),
     ]: ...
 
-    def timeout(
+    def start_election(
         self, i: int
     ) -> Annotated[
         None,
         Requires(lambda s, i: i in servers(s.n) and s.role[i] != "leader"),
         Action(
             lambda s, i: (
-                prime(s.role) == {**s.role, i: "candidate"}
-                and prime(s.current_term) == {**s.current_term, i: s.current_term[i] + 1}
+                prime(s.current_term) == {**s.current_term, i: s.current_term[i] + 1}
+                and prime(s.role) == {**s.role, i: "candidate"}
                 and prime(s.voted_for) == {**s.voted_for, i: i}
-                and prime(s.votes_responded) == {**s.votes_responded, i: frozenset({i})}
-                and prime(s.votes_granted) == {**s.votes_granted, i: frozenset({i})}
-                and prime(s.messages)
+                and prime(s.votes) == {**s.votes, i: frozenset({i})}
+                and prime(s.network)
                 == send(
-                    s.messages,
+                    s.network,
                     [
                         (REQUEST_VOTE, s.current_term[i] + 1, i, j, last_term(s.log[i]), len(s.log[i]))
                         for j in servers(s.n)
@@ -249,40 +251,27 @@ class RaftSpec(Protocol):
         ),
     ]: ...
 
-    def append_entries(
-        self, i: int, j: int
-    ) -> Annotated[
-        None,
-        Requires(lambda s, i, j: i in servers(s.n) and j in servers(s.n) and i != j and s.role[i] == "leader"),
-        Action(
-            lambda s, i, j: (
-                prime(s.messages)
-                == send(
-                    s.messages,
-                    [
-                        append_entries_message(
-                            s.n, i, j, s.current_term[i], s.log[i], s.commit_index[i], s.next_index[i][j]
-                        )
-                    ],
-                )
-            )
-        ),
-    ]: ...
-
     def become_leader(
         self, i: int
     ) -> Annotated[
         None,
-        Requires(
-            lambda s, i: i in servers(s.n) and s.role[i] == "candidate" and is_quorum(len(s.votes_granted[i]), s.n)
-        ),
+        Requires(lambda s, i: i in servers(s.n) and s.role[i] == "candidate" and is_quorum(len(s.votes[i]), s.n)),
         Action(
             lambda s, i: (
                 prime(s.role) == {**s.role, i: "leader"}
                 and prime(s.next_index) == {**s.next_index, i: {j: len(s.log[i]) + 1 for j in servers(s.n)}}
                 and prime(s.match_index) == {**s.match_index, i: {j: 0 for j in servers(s.n)}}
+                and prime(s.elected) == s.elected | {(s.current_term[i], i)}
             )
         ),
+    ]: ...
+
+    def step_down(
+        self, i: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, i: i in servers(s.n) and s.role[i] == "leader"),
+        Action(lambda s, i: prime(s.role) == {**s.role, i: "follower"}),
     ]: ...
 
     def client_request(
@@ -293,71 +282,78 @@ class RaftSpec(Protocol):
         Action(lambda s, i, v: prime(s.log) == {**s.log, i: (*s.log[i], (s.current_term[i], v))}),
     ]: ...
 
+    def send_append_entries(
+        self, i: int, j: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, i, j: i in servers(s.n) and j in servers(s.n) and i != j and s.role[i] == "leader"),
+        Action(
+            lambda s, i, j: (
+                prime(s.network)
+                == send(
+                    s.network,
+                    [
+                        (
+                            APPEND_ENTRIES,
+                            s.current_term[i],
+                            i,
+                            j,
+                            s.next_index[i][j] - 1,
+                            max(term_at(s.log[i], s.next_index[i][j] - 1), 0),
+                            s.commit_index[i],
+                            *(s.log[i][s.next_index[i][j] - 1] if s.next_index[i][j] <= len(s.log[i]) else ()),
+                        )
+                    ],
+                )
+            )
+        ),
+    ]: ...
+
     def advance_commit_index(
         self, i: int
     ) -> Annotated[
         None,
-        Requires(lambda s, i: i in servers(s.n) and s.role[i] == "leader"),
+        Requires(lambda s, i: i in servers(s.n) and s.role[i] == "leader" and s.leader_commit(i) > s.commit_index[i]),
         Action(
             lambda s, i: (
-                prime(s.commit_index)
-                == {
-                    **s.commit_index,
-                    i: leader_commit_index(s.n, i, s.current_term[i], s.log[i], s.commit_index[i], s.match_index[i]),
+                prime(s.commit_index) == {**s.commit_index, i: s.leader_commit(i)}
+                and prime(s.committed)
+                == s.committed
+                | {
+                    (k, *s.log[i][k - 1], s.current_term[i])
+                    for k in range(s.commit_index[i] + 1, s.leader_commit(i) + 1)
                 }
             )
         ),
     ]: ...
 
-    def leader_step_down(
-        self, i: int
-    ) -> Annotated[
-        None,
-        Requires(lambda s, i: i in servers(s.n) and s.role[i] == "leader"),
-        Action(lambda s, i: prime(s.role) == {**s.role, i: "follower"}),
-    ]: ...
+    # Receiving the message at position k of the network, at its destination m[3].
+    # A message with a newer term first makes its receiver adopt the term and follow.
 
-    # Receive(m): the message at position k, for its destination m[3] from its source m[2].
-
-    def update_term(
+    def receive_request_vote(
         self, k: int
     ) -> Annotated[
         None,
-        Requires(lambda s, k: k < len(s.messages) and s.messages[k][1] > s.current_term[s.messages[k][3]]),
+        Requires(lambda s, k: k < len(s.network) and s.network[k][0] == REQUEST_VOTE),
         Action(
             lambda s, k: (
-                prime(s.current_term) == {**s.current_term, s.messages[k][3]: s.messages[k][1]}
-                and prime(s.role) == {**s.role, s.messages[k][3]: "follower"}
-                and prime(s.voted_for) == {**s.voted_for, s.messages[k][3]: NIL}
-            )
-        ),
-    ]: ...
-
-    def handle_request_vote(
-        self, k: int
-    ) -> Annotated[
-        None,
-        Requires(
-            lambda s, k: (
-                k < len(s.messages)
-                and s.messages[k][0] == REQUEST_VOTE
-                and s.messages[k][1] <= s.current_term[s.messages[k][3]]
-            )
-        ),
-        Action(
-            lambda s, k: (
-                prime(s.voted_for)
-                == ({**s.voted_for, s.messages[k][3]: s.messages[k][2]} if s.granted(s.messages[k]) else s.voted_for)
-                and prime(s.messages)
+                prime(s.current_term) == {**s.current_term, s.network[k][3]: s.term_on(s.network[k])}
+                and prime(s.role) == {**s.role, s.network[k][3]: s.role_on(s.network[k])}
+                and prime(s.voted_for)
+                == {
+                    **s.voted_for,
+                    s.network[k][3]: s.network[k][2] if s.grants(s.network[k]) else s.vote_on(s.network[k]),
+                }
+                and prime(s.network)
                 == send(
-                    s.messages,
+                    s.network,
                     [
                         (
                             VOTE,
-                            s.current_term[s.messages[k][3]],
-                            s.messages[k][3],
-                            s.messages[k][2],
-                            1 if s.granted(s.messages[k]) else 0,
+                            s.term_on(s.network[k]),
+                            s.network[k][3],
+                            s.network[k][2],
+                            1 if s.grants(s.network[k]) else 0,
                         )
                     ],
                 )
@@ -365,154 +361,170 @@ class RaftSpec(Protocol):
         ),
     ]: ...
 
-    def handle_vote(
+    def receive_vote(
         self, k: int
     ) -> Annotated[
         None,
         Requires(
             lambda s, k: (
-                k < len(s.messages)
-                and s.messages[k][0] == VOTE
-                and s.messages[k][1] == s.current_term[s.messages[k][3]]
+                k < len(s.network) and s.network[k][0] == VOTE and s.network[k][1] >= s.current_term[s.network[k][3]]
             )
         ),
         Action(
             lambda s, k: (
-                prime(s.votes_responded)
-                == {**s.votes_responded, s.messages[k][3]: s.votes_responded[s.messages[k][3]] | {s.messages[k][2]}}
-                and prime(s.votes_granted)
+                prime(s.current_term) == {**s.current_term, s.network[k][3]: s.term_on(s.network[k])}
+                and prime(s.role) == {**s.role, s.network[k][3]: s.role_on(s.network[k])}
+                and prime(s.voted_for) == {**s.voted_for, s.network[k][3]: s.vote_on(s.network[k])}
+                and prime(s.votes)
                 == (
-                    {**s.votes_granted, s.messages[k][3]: s.votes_granted[s.messages[k][3]] | {s.messages[k][2]}}
-                    if s.messages[k][4] == 1
-                    else s.votes_granted
+                    {**s.votes, s.network[k][3]: s.votes[s.network[k][3]] | {s.network[k][2]}}
+                    if s.network[k][1] == s.current_term[s.network[k][3]] and s.network[k][4] == 1
+                    else s.votes
                 )
             )
         ),
     ]: ...
 
-    def handle_append_entries(
+    def receive_append_entries(
         self, k: int
     ) -> Annotated[
         None,
         Requires(
             lambda s, k: (
-                k < len(s.messages)
-                and s.messages[k][0] == APPEND_ENTRIES
-                and s.messages[k][1] <= s.current_term[s.messages[k][3]]
-                and (s.rejects(s.messages[k]) or s.role[s.messages[k][3]] != "leader")
+                k < len(s.network)
+                and s.network[k][0] == APPEND_ENTRIES
+                and not (s.role[s.network[k][3]] == "leader" and s.network[k][1] == s.current_term[s.network[k][3]])
             )
         ),
         Action(
             lambda s, k: (
-                prime(s.role)
-                == (
-                    {**s.role, s.messages[k][3]: "follower"}
-                    if s.messages[k][1] == s.current_term[s.messages[k][3]] and s.role[s.messages[k][3]] == "candidate"
-                    else s.role
-                )
-                and prime(s.messages)
+                prime(s.current_term) == {**s.current_term, s.network[k][3]: s.term_on(s.network[k])}
+                and prime(s.voted_for) == {**s.voted_for, s.network[k][3]: s.vote_on(s.network[k])}
+                and prime(s.role)
+                == {
+                    **s.role,
+                    s.network[k][3]: (
+                        "follower" if s.network[k][1] >= s.current_term[s.network[k][3]] else s.role[s.network[k][3]]
+                    ),
+                }
+                and prime(s.log) == {**s.log, s.network[k][3]: s.log_on(s.network[k])}
+                and prime(s.commit_index) == {**s.commit_index, s.network[k][3]: s.commit_on(s.network[k])}
+                and prime(s.committed)
+                == s.committed
+                | {
+                    (c, *s.log_on(s.network[k])[c - 1], s.network[k][1])
+                    for c in range(s.commit_index[s.network[k][3]] + 1, s.commit_on(s.network[k]) + 1)
+                }
+                and prime(s.network)
                 == send(
-                    s.messages,
+                    s.network,
                     [
                         (
                             APPENDED,
-                            s.current_term[s.messages[k][3]],
-                            s.messages[k][3],
-                            s.messages[k][2],
-                            0 if s.rejects(s.messages[k]) else 1,
-                            0 if s.rejects(s.messages[k]) else s.messages[k][4] + (1 if len(s.messages[k]) > 7 else 0),
+                            s.term_on(s.network[k]),
+                            s.network[k][3],
+                            s.network[k][2],
+                            1 if s.accepts(s.network[k]) else 0,
+                            s.network[k][4] + (len(s.network[k]) - 7) // 2 if s.accepts(s.network[k]) else 0,
                         )
                     ],
-                )
-                and prime(s.commit_index)
-                == (
-                    {**s.commit_index, s.messages[k][3]: s.messages[k][6]}
-                    if not s.rejects(s.messages[k]) and s.messages[k][6] > s.commit_index[s.messages[k][3]]
-                    else s.commit_index
-                )
-                and prime(s.log)
-                == (
-                    {
-                        **s.log,
-                        s.messages[k][3]: (
-                            *s.log[s.messages[k][3]][: s.messages[k][4]],
-                            (s.messages[k][7], s.messages[k][8]),
-                        ),
-                    }
-                    if not s.rejects(s.messages[k])
-                    and len(s.messages[k]) > 7
-                    and must_write(
-                        len(s.log[s.messages[k][3]]),
-                        s.messages[k][4],
-                        term_at(s.log[s.messages[k][3]], s.messages[k][4] + 1),
-                        s.messages[k][7],
-                    )
-                    else s.log
                 )
             )
         ),
     ]: ...
 
-    def handle_appended(
+    def receive_appended(
         self, k: int
     ) -> Annotated[
         None,
         Requires(
             lambda s, k: (
-                k < len(s.messages)
-                and s.messages[k][0] == APPENDED
-                and s.messages[k][1] == s.current_term[s.messages[k][3]]
-                and s.role[s.messages[k][3]] == "leader"
+                k < len(s.network)
+                and s.network[k][0] == APPENDED
+                and (
+                    s.network[k][1] > s.current_term[s.network[k][3]]
+                    or (s.network[k][1] == s.current_term[s.network[k][3]] and s.role[s.network[k][3]] == "leader")
+                )
             )
         ),
         Action(
             lambda s, k: (
-                prime(s.next_index)
-                == {
-                    **s.next_index,
-                    s.messages[k][3]: {
-                        **s.next_index[s.messages[k][3]],
-                        s.messages[k][2]: (
-                            (
-                                s.messages[k][5] + 1
-                                if s.messages[k][5] > s.match_index[s.messages[k][3]][s.messages[k][2]]
-                                else s.next_index[s.messages[k][3]][s.messages[k][2]]
-                            )
-                            if s.messages[k][4] == 1
-                            else next_index_after_reject(
-                                s.next_index[s.messages[k][3]][s.messages[k][2]],
-                                s.match_index[s.messages[k][3]][s.messages[k][2]],
-                            )
-                        ),
-                    },
-                }
+                prime(s.current_term) == {**s.current_term, s.network[k][3]: s.term_on(s.network[k])}
+                and prime(s.role) == {**s.role, s.network[k][3]: s.role_on(s.network[k])}
+                and prime(s.voted_for) == {**s.voted_for, s.network[k][3]: s.vote_on(s.network[k])}
+                and prime(s.next_index)
+                == (
+                    s.next_index
+                    if s.network[k][1] > s.current_term[s.network[k][3]]
+                    else {
+                        **s.next_index,
+                        s.network[k][3]: {
+                            **s.next_index[s.network[k][3]],
+                            s.network[k][2]: (
+                                (
+                                    s.network[k][5] + 1
+                                    if s.network[k][5] > s.match_index[s.network[k][3]][s.network[k][2]]
+                                    else s.next_index[s.network[k][3]][s.network[k][2]]
+                                )
+                                if s.network[k][4] == 1
+                                else next_index_after_reject(
+                                    s.next_index[s.network[k][3]][s.network[k][2]],
+                                    s.match_index[s.network[k][3]][s.network[k][2]],
+                                )
+                            ),
+                        },
+                    }
+                )
                 and prime(s.match_index)
-                == {
-                    **s.match_index,
-                    s.messages[k][3]: {
-                        **s.match_index[s.messages[k][3]],
-                        s.messages[k][2]: (
-                            max(s.messages[k][5], s.match_index[s.messages[k][3]][s.messages[k][2]])
-                            if s.messages[k][4] == 1
-                            else s.match_index[s.messages[k][3]][s.messages[k][2]]
-                        ),
-                    },
-                }
+                == (
+                    {
+                        **s.match_index,
+                        s.network[k][3]: {
+                            **s.match_index[s.network[k][3]],
+                            s.network[k][2]: max(s.network[k][5], s.match_index[s.network[k][3]][s.network[k][2]]),
+                        },
+                    }
+                    if s.network[k][1] == s.current_term[s.network[k][3]] and s.network[k][4] == 1
+                    else s.match_index
+                )
             )
         ),
     ]: ...
 
-    def granted(self, m: Message) -> Pure[bool]:
-        """Whether m[3] grants the vote m asks for."""
+    # What a server makes of a message, as functions of the message.
+
+    def term_on(self, m: Message) -> Pure[int]:
+        return max(self.current_term[m[3]], m[1])
+
+    def role_on(self, m: Message) -> Pure[Role]:
+        return "follower" if m[1] > self.current_term[m[3]] else self.role[m[3]]
+
+    def vote_on(self, m: Message) -> Pure[int]:
+        return NIL if m[1] > self.current_term[m[3]] else self.voted_for[m[3]]
+
+    def grants(self, m: Message) -> Pure[bool]:
         return grant_vote(
             m[1],
-            self.current_term[m[3]],
+            self.term_on(m),
             log_up_to_date(m[4], m[5], last_term(self.log[m[3]]), len(self.log[m[3]])),
-            self.voted_for[m[3]] in (NIL, m[2]),
+            self.vote_on(m) in (NIL, m[2]),
         )
 
-    def rejects(self, m: Message) -> Pure[bool]:
-        """Whether m[3] rejects the entries m appends."""
-        return m[1] < self.current_term[m[3]] or (
-            self.role[m[3]] != "leader" and not append_log_ok(m[4], m[5], term_at(self.log[m[3]], m[4]))
-        )
+    def accepts(self, m: Message) -> Pure[bool]:
+        return m[1] >= self.current_term[m[3]] and append_log_ok(m[4], m[5], term_at(self.log[m[3]], m[4]))
+
+    def log_on(self, m: Message) -> Pure[Log]:
+        log = self.log[m[3]]
+        if self.accepts(m) and len(m) > 7 and must_write(len(log), m[4], term_at(log, m[4] + 1), m[7]):
+            return (*log[: m[4]], (m[7], m[8]))
+        return log
+
+    def commit_on(self, m: Message) -> Pure[int]:
+        if not self.accepts(m):
+            return self.commit_index[m[3]]
+        return follower_commit_index(self.commit_index[m[3]], m[6], m[4] + (len(m) - 7) // 2)
+
+    def leader_commit(self, i: int) -> Pure[int]:
+        acks = [len(self.log[i]) if j == i else self.match_index[i][j] for j in servers(self.n)]
+        agreed = agreed_index(acks)
+        return new_commit_index(agreed, term_at(self.log[i], agreed), self.current_term[i], self.commit_index[i])

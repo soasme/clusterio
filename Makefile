@@ -12,7 +12,7 @@ types:
 
 # Model-check the Raft spec with Tanny.
 spec:
-	uv run tanny check --workers 2 --root src tests/specs/raft_models.py
+	uv run tanny check --workers 4 --root src tests/specs/raft_models.py
 
 test:
 	uv run pytest -q

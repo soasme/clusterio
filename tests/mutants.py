@@ -22,8 +22,12 @@ MUTANTS = {
         "return term == current_term and free",
     ),
     "commit an entry of an earlier term": (
-        "return agreed if agreed > 0 and agreed_term == current_term else commit_index",
-        "return agreed if agreed > 0 else commit_index",
+        "return agreed if agreed > commit_index and agreed_term == current_term else commit_index",
+        "return agreed if agreed > commit_index else commit_index",
+    ),
+    "follow the leader's commit past what matched": (
+        "return max(commit_index, min(leader_commit, last_new_index))",
+        "return max(commit_index, leader_commit)",
     ),
     "commit without a majority": (
         "return sorted(acks)[(len(acks) - 1) // 2]",
