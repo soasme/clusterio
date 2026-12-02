@@ -117,6 +117,7 @@ class Cluster:
 
     def close(self) -> None:
         if self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._farewell)
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join()
 
@@ -200,6 +201,12 @@ class Cluster:
                 elif now >= due:
                     self._forward(rid, entry, future)
             self._apply()
+
+    def _farewell(self) -> None:
+        """A leader that leaves tells every peer how far the log is committed."""
+        if self.raft.role == "leader":
+            self.raft.waiting.clear()
+            self._send(self.raft.replicate())
 
     def _deliver(self, message: builtins.dict[str, Any]) -> None:
         if message["type"] == "forward":

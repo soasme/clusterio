@@ -19,6 +19,7 @@ from .store import dumps
 
 QUEUE = 10_000
 RETRY = 0.1
+DRAIN = 0.5
 HEADER = struct.Struct(">I")
 
 
@@ -45,6 +46,10 @@ class Transport:
                 self.tasks.add(asyncio.create_task(self._dial(peer)))
 
     async def stop(self) -> None:
+        """Send what is queued, for up to DRAIN seconds, then close every connection."""
+        deadline = asyncio.get_running_loop().time() + DRAIN
+        while any(not q.empty() for q in self.queues.values()) and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.005)
         if self.server:
             self.server.close()
         tasks = list(self.tasks)
