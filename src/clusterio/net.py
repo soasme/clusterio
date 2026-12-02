@@ -1,8 +1,9 @@
 """Messages between nodes: length-prefixed JSON frames over TCP.
 
 Each node dials every peer and sends on that connection; it reads on the
-connections peers dial to it. A message to a peer that cannot be reached is
-dropped: Raft sends again.
+connections peers dial to it. A message waits, in a bounded queue, while its
+peer is being dialled; messages to a peer that cannot be reached are
+dropped when the queue is full or the connection breaks: Raft sends again.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any
 from .store import dumps
 
 QUEUE = 10_000
-RETRY = 0.1
+RETRY = 0.02
 DRAIN = 0.5
 HEADER = struct.Struct(">I")
 
@@ -68,8 +69,7 @@ class Transport:
             try:
                 _, writer = await asyncio.open_connection(*split_address(self.addresses[peer]))
             except OSError:
-                _drain(queue)
-                await asyncio.sleep(RETRY)
+                await asyncio.sleep(RETRY)  # keep what is queued: Raft takes late messages
                 continue
             _nodelay(writer)
             try:
