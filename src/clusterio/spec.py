@@ -87,10 +87,6 @@ def servers(n: int) -> list[int]:
     return list(range(1, n + 1))
 
 
-def peers(n: int, i: int) -> list[int]:
-    return [*range(1, i), *range(i + 1, n + 1)]
-
-
 def last_term(log: Log) -> int:
     return log[-1][0] if log else 0
 
@@ -101,7 +97,7 @@ def term_at(log: Log, index: int) -> int:
 
 
 def last_index_of_term(log: Log, term: int) -> int:
-    return max([0, *[n if log[n - 1][0] == term else 0 for n in range(1, len(log) + 1)]])
+    return max([0, *[n for n in range(1, len(log) + 1) if log[n - 1][0] == term]])
 
 
 def is_prefix(prefix: Log, log: Log) -> bool:
@@ -182,9 +178,7 @@ def append_entries_message(n: int, i: int, j: int, term: int, log: Log, commit_i
     ),
     quorum_log_inv=Invariant(
         lambda s: all(
-            not is_quorum(
-                sum(0 if is_prefix(s.log[i][: s.commit_index[i]], s.log[j]) else 1 for j in servers(s.n)), s.n
-            )
+            not is_quorum(len([j for j in servers(s.n) if not is_prefix(s.log[i][: s.commit_index[i]], s.log[j])]), s.n)
             for i in servers(s.n)
         )
     ),
@@ -247,7 +241,8 @@ class RaftSpec(Protocol):
                     s.messages,
                     [
                         (REQUEST_VOTE, s.current_term[i] + 1, i, j, last_term(s.log[i]), len(s.log[i]))
-                        for j in peers(s.n, i)
+                        for j in servers(s.n)
+                        if j != i
                     ],
                 )
             )
