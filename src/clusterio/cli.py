@@ -1,0 +1,62 @@
+"""``clusterio run [APP]``: start a node, then run an app on it."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import importlib.util
+import os
+import sys
+import threading
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from . import cluster
+
+
+def load(app: str) -> Callable[[], Any]:
+    """``module:function`` or ``path/to/file.py:function``; the function defaults to ``main``."""
+    target, _, name = app.partition(":")
+    if target.endswith(".py"):
+        path = Path(target).resolve()
+        sys.path.insert(0, str(path.parent))
+        target = path.stem
+    else:
+        sys.path.insert(0, os.getcwd())
+    module = importlib.import_module(target)
+    fn = getattr(module, name or "main", None)
+    if not callable(fn):
+        raise SystemExit(f"clusterio: {target} has no function {name or 'main'!r}")
+    return fn  # type: ignore[no-any-return]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="clusterio", description="Run clusterio nodes and apps.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="start a node, then call APP's function on it")
+    run.add_argument("app", nargs="?", help="module:function or file.py:function (default function: main)")
+    run.add_argument("--node", help="this node's name (CLUSTERIO_NODE)")
+    run.add_argument("--peers", help="every node: a=host:port,b=host:port (CLUSTERIO_PEERS)")
+    run.add_argument("--data", help="directory for this node's database (CLUSTERIO_DATA)")
+    args = parser.parse_args(argv)
+
+    for option, variable in (("node", "CLUSTERIO_NODE"), ("peers", "CLUSTERIO_PEERS"), ("data", "CLUSTERIO_DATA")):
+        if getattr(args, option):
+            os.environ[variable] = getattr(args, option)
+    node = cluster.default()
+    print(f"clusterio: node {node.node} of {','.join(sorted(node.peers))}, data in {node.data}", file=sys.stderr)
+    try:
+        if args.app:
+            result = load(args.app)()
+            return result if isinstance(result, int) else 0
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,262 @@
+"""A Cluster: this process's node, run on a background thread, and the API on it."""
+
+from __future__ import annotations
+
+import asyncio
+import builtins
+import concurrent.futures
+import itertools
+import logging
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any, ParamSpec, TypeVar
+
+from . import store
+from .data import Dict, File, List, Lock, Transaction, open_file
+from .net import Transport
+from .raft import Node
+from .store import Store, dumps
+
+log = logging.getLogger("clusterio")
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+TICK = 0.01
+RETRY = 0.5
+
+
+class Unavailable(TimeoutError):
+    """A write was not applied in time: no majority could be reached. It may still be applied later."""
+
+
+def parse_peers(text: str) -> dict[str, str]:
+    """``a=10.0.0.1:7000,b=10.0.0.2:7000`` as a dict."""
+    peers = {}
+    for item in text.split(","):
+        name, sep, address = item.strip().partition("=")
+        if not sep or not name or not address:
+            raise ValueError(f"CLUSTERIO_PEERS: expected name=host:port, got {item!r}")
+        peers[name] = address
+    return peers
+
+
+class Cluster:
+    """This process's node of a cluster.
+
+    An argument left out falls back to ``CLUSTERIO_NODE``, ``CLUSTERIO_PEERS``
+    and ``CLUSTERIO_DATA``; with none, the cluster is this node alone.
+    """
+
+    def __init__(
+        self,
+        node: str | None = None,
+        peers: Mapping[str, str] | None = None,
+        data: str | os.PathLike[str] | None = None,
+        timeout: float = 5.0,
+    ):
+        self.node = node or os.environ.get("CLUSTERIO_NODE") or "local"
+        env_peers = os.environ.get("CLUSTERIO_PEERS")
+        self.peers = dict(peers) if peers is not None else parse_peers(env_peers) if env_peers else {self.node: ""}
+        if self.node not in self.peers:
+            raise ValueError(f"node {self.node!r} is not one of the peers {sorted(self.peers)}")
+        self.data = Path(data or os.environ.get("CLUSTERIO_DATA") or Path(".clusterio") / self.node)
+        self.timeout = timeout
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.path = str(self.data / "clusterio.db")
+
+        self._boot = secrets.token_hex(6)
+        self._seq = itertools.count()
+        self._pending: dict[str, tuple[str, concurrent.futures.Future[Any], float]] = {}
+        self._readers = threading.local()
+        self._halted = False
+        self._loop = asyncio.new_event_loop()
+        self._started: concurrent.futures.Future[None] = concurrent.futures.Future()
+        self._thread = threading.Thread(target=self._run, name=f"clusterio-{self.node}", daemon=True)
+        self._thread.start()
+        self._started.result()
+
+    # The API.
+
+    def dict(self, name: str) -> Dict:
+        return Dict(self._self, name)
+
+    def list(self, name: str) -> List:
+        return List(self._self, name)
+
+    def open(self, path: str, mode: str = "r", encoding: str | None = None) -> File:
+        return open_file(self._self, path, mode, encoding)
+
+    def listdir(self, path: str = "") -> builtins.list[str]:
+        return self.read(store.file_names, path)
+
+    def remove(self, path: str) -> None:
+        self.write("file_remove", path)
+
+    def transaction(self, fn: Callable[P, R]) -> Transaction[P, R]:
+        return Transaction(fn, self._self)
+
+    def lock(self, name: str, ttl: float = 10.0) -> Lock:
+        return Lock(self._self, name, ttl)
+
+    def now(self) -> float:
+        return now()
+
+    def _self(self) -> Cluster:
+        return self
+
+    @property
+    def leader(self) -> str | None:
+        """The node this node follows, or None during an election."""
+        return self.raft.leader
+
+    def close(self) -> None:
+        if self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join()
+
+    def __enter__(self) -> Cluster:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def __repr__(self) -> str:
+        return f"<Cluster node={self.node!r} peers={sorted(self.peers)} data={str(self.data)!r}>"
+
+    # Reads and writes, for Dict, List and File.
+
+    def read(self, query: Callable[..., Any], *args: Any) -> Any:
+        """Run a read query on this node's copy, or on the transaction being applied."""
+        current = store.applying()
+        if current is not None:
+            return query(current[0], *args)
+        conn = getattr(self._readers, "conn", None)
+        if conn is None:
+            conn = self._readers.conn = store.connect(self.path, readonly=True)
+        return query(conn, *args)
+
+    def write(self, op: str, *args: Any) -> Any:
+        """Append an operation to the log and wait until this node applies it."""
+        current = store.applying()
+        if current is not None:
+            return store.OPS[op](current[0], *args)
+        if self._halted:
+            raise RuntimeError("this node stopped applying the log; see its log for why")
+        rid = f"{self.node}:{self._boot}:{next(self._seq)}"
+        entry = dumps({"id": rid, "now": time.time(), "op": [op, *args]})
+        future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        self._loop.call_soon_threadsafe(self._submit, rid, entry, future)
+        try:
+            applied: store.Applied = future.result(self.timeout)
+        except concurrent.futures.TimeoutError:
+            self._loop.call_soon_threadsafe(self._pending.pop, rid, None)
+            raise Unavailable(f"write not applied within {self.timeout}s; leader: {self.raft.leader}") from None
+        if applied.error:
+            store.raise_error(applied.error)
+        return applied.value
+
+    # The node's thread.
+
+    def _run(self) -> None:
+        asyncio.set_event_loop(self._loop)
+        try:
+            self.store = Store(self.path)
+            self.raft = Node(self.node, sorted(self.peers), self.store)
+            self.transport: Transport | None = None
+            if len(self.peers) > 1:
+                self.transport = Transport(self.node, self.peers, self._deliver)
+                self._loop.run_until_complete(self.transport.start())
+            self._send(self.raft.start(time.monotonic()))
+            self._apply()
+            ticker = self._loop.create_task(self._tick())
+        except BaseException as e:
+            self._started.set_exception(e)
+            return
+        self._started.set_result(None)
+        try:
+            self._loop.run_forever()
+        finally:
+            ticker.cancel()
+            if self.transport:
+                self._loop.run_until_complete(self.transport.stop())
+            self._loop.run_until_complete(self._loop.shutdown_asyncgens())
+            self._loop.close()
+            self.store.close()
+
+    async def _tick(self) -> None:
+        while True:
+            await asyncio.sleep(TICK)
+            now = time.monotonic()
+            self._send(self.raft.tick(now))
+            for rid, (entry, future, due) in list(self._pending.items()):
+                if future.done():
+                    del self._pending[rid]
+                elif now >= due:
+                    self._forward(rid, entry, future)
+            self._apply()
+
+    def _deliver(self, message: builtins.dict[str, Any]) -> None:
+        if message["type"] == "forward":
+            if self.raft.propose([message["entry"]]):
+                self._send(self.raft.replicate())
+        else:
+            self._send(self.raft.receive(message))
+        self._apply()
+
+    def _submit(self, rid: str, entry: str, future: concurrent.futures.Future[Any]) -> None:
+        self._forward(rid, entry, future)
+        self._apply()
+
+    def _forward(self, rid: str, entry: str, future: concurrent.futures.Future[Any]) -> None:
+        """Send an entry to the leader, or append it if this node leads; try again after RETRY."""
+        self._pending[rid] = (entry, future, time.monotonic() + RETRY)
+        if self.raft.propose([entry]):
+            self._send(self.raft.replicate())
+        elif self.raft.leader and self.transport:
+            self.transport.send({"type": "forward", "term": self.raft.term, "dest": self.raft.leader, "entry": entry})
+
+    def _send(self, messages: builtins.list[builtins.dict[str, Any]]) -> None:
+        if self.transport:
+            for m in messages:
+                self.transport.send(m)
+
+    def _apply(self) -> None:
+        entries = self.raft.committed()
+        if not entries or self._halted:
+            return
+        try:
+            results = self.store.apply(self.raft.applied + 1, entries)
+        except (store.Missing, sqlite3.Error):
+            log.exception("node %s stopped applying the log at index %d", self.node, self.raft.applied + 1)
+            self._halted = True
+            return
+        self.raft.applied += len(entries)
+        for result in results:
+            pending = self._pending.pop(result.id, None) if result.id else None
+            if pending:
+                pending[1].set_result(result)
+
+
+_default: Cluster | None = None
+_default_lock = threading.Lock()
+
+
+def default() -> Cluster:
+    """The cluster the module functions use, made from the environment on first use."""
+    global _default
+    with _default_lock:
+        if _default is None:
+            _default = Cluster()
+        return _default
+
+
+def now() -> float:
+    """The time: inside a transaction, the time its entry was made, the same on every node."""
+    current = store.applying()
+    return current[1] if current is not None else time.time()
