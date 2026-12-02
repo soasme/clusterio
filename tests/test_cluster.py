@@ -1,0 +1,253 @@
+"""Clusters of real nodes over TCP on localhost, in one process and across processes."""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+import clusterio
+from clusterio import Cluster
+
+
+def free_ports(n: int) -> list[int]:
+    socks = [socket.socket() for _ in range(n)]
+    for s in socks:
+        s.bind(("127.0.0.1", 0))
+    ports = [s.getsockname()[1] for s in socks]
+    for s in socks:
+        s.close()
+    return ports
+
+
+def eventually(check: Callable[[], bool], timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+class Nodes:
+    def __init__(self, tmp: Path, size: int = 3):
+        self.tmp = tmp
+        names = "abcde"[:size]
+        self.peers = {n: f"127.0.0.1:{p}" for n, p in zip(names, free_ports(size))}
+        self.nodes: dict[str, Cluster] = {}
+        for n in names:
+            self.start(n)
+
+    def start(self, name: str) -> Cluster:
+        self.nodes[name] = Cluster(node=name, peers=self.peers, data=self.tmp / name)
+        return self.nodes[name]
+
+    def stop(self, name: str) -> None:
+        self.nodes.pop(name).close()
+
+    def leader(self) -> str:
+        eventually(lambda: any(c.raft.role == "leader" for c in self.nodes.values()))
+        return next(n for n, c in self.nodes.items() if c.raft.role == "leader")
+
+    def follower(self) -> str:
+        leader = self.leader()
+        return next(n for n in self.nodes if n != leader)
+
+    def close(self) -> None:
+        for c in self.nodes.values():
+            c.close()
+
+
+@pytest.fixture
+def nodes(tmp_path: Path) -> Iterator[Nodes]:
+    n = Nodes(tmp_path)
+    yield n
+    n.close()
+
+
+def test_every_node_sees_every_write(nodes: Nodes) -> None:
+    for i, c in enumerate(nodes.nodes.values()):
+        c.dict("users")[f"user{i}"] = i
+        c.list("log").append(i)
+    for c in nodes.nodes.values():
+        eventually(lambda c=c: len(c.dict("users")) == 3 and len(c.list("log")) == 3)
+    logs = [list(c.list("log")) for c in nodes.nodes.values()]
+    assert logs[0] == logs[1] == logs[2]
+
+
+def test_a_node_reads_its_own_writes(nodes: Nodes) -> None:
+    c = nodes.nodes[nodes.follower()]
+    for i in range(50):
+        c.dict("d")["k"] = i
+        assert c.dict("d")["k"] == i
+
+
+@clusterio.transaction
+def take(worker: str) -> str | None:
+    jobs = clusterio.list("jobs")
+    if not jobs:
+        return None
+    job = jobs.pop(0)
+    clusterio.dict("taken")[job] = worker
+    return job  # type: ignore[no-any-return]
+
+
+def test_workers_on_every_node_take_each_job_once(nodes: Nodes) -> None:
+    leader = nodes.nodes[nodes.leader()]
+    leader.list("jobs").extend([f"job{i}" for i in range(60)])
+    got: dict[str, list[str]] = {n: [] for n in nodes.nodes}
+
+    def work(name: str) -> None:
+        run = nodes.nodes[name].transaction(take.fn)
+        while (job := run(name)) is not None:
+            got[name].append(job)
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in nodes.nodes for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    every = sorted(j for jobs in got.values() for j in jobs)
+    assert every == sorted(f"job{i}" for i in range(60))
+    for c in nodes.nodes.values():
+        eventually(lambda c=c: len(c.dict("taken")) == 60)
+        assert {n: sorted(j for j, w in c.dict("taken").items() if w == n) for n in got} == {
+            n: sorted(jobs) for n, jobs in got.items()
+        }
+
+
+def test_a_lock_has_one_holder_across_nodes(nodes: Nodes) -> None:
+    inside: list[str] = []
+    overlap: list[bool] = []
+
+    def hold(name: str) -> None:
+        for _ in range(5):
+            with nodes.nodes[name].lock("singleton", ttl=2):
+                inside.append(name)
+                overlap.append(len(inside) > 1)
+                time.sleep(0.01)
+                inside.remove(name)
+
+    threads = [threading.Thread(target=hold, args=(n,)) for n in nodes.nodes]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(overlap) == 15 and not any(overlap)
+
+
+def test_writes_go_on_after_the_leader_stops(nodes: Nodes) -> None:
+    old = nodes.leader()
+    nodes.nodes[old].dict("d")["before"] = 1
+    nodes.stop(old)
+    c = nodes.nodes[nodes.follower()]
+    c.dict("d")["after"] = 2
+    assert nodes.leader() != old
+    nodes.start(old)
+    eventually(lambda: dict(nodes.nodes[old].dict("d")) == {"before": 1, "after": 2})
+
+
+def test_no_majority_no_write(nodes: Nodes) -> None:
+    survivor = nodes.follower()
+    for n in list(nodes.nodes):
+        if n != survivor:
+            nodes.stop(n)
+    c = nodes.nodes[survivor]
+    c.timeout = 1.0
+    with pytest.raises(clusterio.Unavailable):
+        c.dict("d")["k"] = 1
+    assert "k" not in c.dict("d")
+
+
+def test_a_restarted_cluster_keeps_its_data(tmp_path: Path) -> None:
+    first = Nodes(tmp_path)
+    writer = first.follower()
+    first.nodes[writer].dict("d")["k"] = "v"
+    first.close()
+    again = Nodes.__new__(Nodes)
+    again.tmp, again.peers, again.nodes = tmp_path, first.peers, {}
+    for n in first.peers:
+        again.start(n)
+    try:
+        assert again.nodes[writer].dict("d")["k"] == "v"  # it applied the write before it returned
+        for c in again.nodes.values():
+            eventually(lambda c=c: "k" in c.dict("d"))  # the others catch up once a leader commits
+        again.nodes[again.follower()].dict("d")["k2"] = "v2"
+    finally:
+        again.close()
+
+
+APP = """
+import clusterio
+
+@clusterio.transaction
+def visit(node):
+    visits = clusterio.dict("visits")
+    visits[node] = visits.get(node, 0) + 1
+    return sum(visits.values())
+
+def main():
+    import os
+    total = visit(os.environ["CLUSTERIO_NODE"])
+    print("total", total, flush=True)
+    while sum(clusterio.dict("visits").values()) < 3:
+        pass
+    print("seen", dict(clusterio.dict("visits")), flush=True)
+    # Stay until every node has seen all three, so none is left without a majority.
+    clusterio.dict("done")[os.environ["CLUSTERIO_NODE"]] = True
+    while len(clusterio.dict("done")) < 3:
+        pass
+"""
+
+
+def test_clusterio_run_starts_an_app_on_every_node(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text(textwrap.dedent(APP))
+    ports = free_ports(3)
+    peers = ",".join(f"{n}=127.0.0.1:{p}" for n, p in zip("abc", ports))
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-m", "clusterio.cli", "run", "app:main"],
+            cwd=tmp_path,
+            env={**os.environ, "CLUSTERIO_NODE": n, "CLUSTERIO_PEERS": peers, "CLUSTERIO_DATA": str(tmp_path / n)},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for n in "abc"
+    ]
+    outs = [p.communicate(timeout=30) for p in procs]
+    for p, (out, err) in zip(procs, outs):
+        assert p.returncode == 0, err
+        assert "seen {" in out
+        assert "clusterio: node" in err
+    totals = sorted(int(out.split()[1]) for out, _ in outs)
+    assert totals == [1, 2, 3]
+
+
+def test_clusterio_run_with_options_and_a_file(tmp_path: Path) -> None:
+    (tmp_path / "job.py").write_text("import clusterio\n\ndef go():\n    clusterio.dict('d')['k'] = 1\n    return 3\n")
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "clusterio.cli",
+            "run",
+            str(tmp_path / "job.py") + ":go",
+            "--node",
+            "x",
+            "--data",
+            str(tmp_path / "x"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode == 3, done.stderr
+    with Cluster(node="x", data=tmp_path / "x") as c:
+        assert c.dict("d")["k"] == 1
