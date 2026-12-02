@@ -171,4 +171,4 @@ Alpha. The API may change before 1.0. The design is in
 ## License
 
 MIT, except `src/clusterio/spec.py`, which follows canonical/raft-tla and
-carries its license, CC BY-NC-SA 4.0.
+carries its license, CC BY-NC-SA 4.0 ([LICENSES/](LICENSES/)).
