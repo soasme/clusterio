@@ -1,0 +1,51 @@
+[project]
+name = "clusterio"
+version = "0.1.0"
+description = "Build distributed applications with Python's dict, list and open, replicated with Raft on SQLite."
+readme = "README.md"
+authors = [
+    { name = "Ju Lin", email = "soasme@gmail.com" }
+]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["raft", "distributed", "replication", "sqlite", "consensus", "tla+"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Distributed Computing",
+    "Typing :: Typed",
+]
+dependencies = [
+    "temporal-typing>=0.7.0",
+]
+
+[project.scripts]
+clusterio = "clusterio.cli:main"
+
+[project.urls]
+Repository = "https://github.com/soasme/clusterio"
+
+[build-system]
+requires = ["uv_build>=0.10.6,<0.11.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "tanny>=0.3.0",
+    "ty>=1.0.0",
+]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
