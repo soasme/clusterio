@@ -56,6 +56,8 @@ Sharing data is not enough to build a distributed system: two nodes that
 read, decide and write can both decide. One general tool closes the gap.
 
 ```python
+import clusterio
+
 @clusterio.transaction
 def claim(job_id, worker):
     owners = clusterio.dict("owners")
@@ -79,6 +81,8 @@ one stops applying the log rather than diverge.
 A **lock** is the lease most applications want, built from a transaction:
 
 ```python
+import clusterio
+
 with clusterio.lock("scheduler", ttl=10):
     ...
 ```
@@ -114,9 +118,11 @@ the configuration in code, or to run more than one node in a process:
 ```python
 from clusterio import Cluster
 
-with Cluster(node="a", peers={"a": "127.0.0.1:7001", "b": "127.0.0.1:7002"}, data="/tmp/a") as cluster:
+with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cluster:
     cluster.dict("users")["ada"] = 1
 ```
+
+`peers` lists every node, this one included.
 
 A `Cluster` has the same functions as methods, and `close()`. An argument
 left out falls back to its environment variable.

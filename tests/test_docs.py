@@ -16,12 +16,12 @@ import pytest
 ROOT = Path(__file__).parent.parent
 
 
-def readme_blocks() -> list[str]:
-    return re.findall(r"```python\n(.*?)```", (ROOT / "README.md").read_text(), re.S)
+def python_blocks(*docs: str) -> list[str]:
+    return [block for doc in docs for block in re.findall(r"```python\n(.*?)```", (ROOT / doc).read_text(), re.S)]
 
 
-@pytest.mark.parametrize("block", readme_blocks())
-def test_readme_python_runs(block: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("block", python_blocks("README.md", "docs/design.md"))
+def test_doc_python_runs(block: str, tmp_path: Path) -> None:
     (tmp_path / "snippet.py").write_text(block)
     done = subprocess.run(
         [sys.executable, "snippet.py"],
