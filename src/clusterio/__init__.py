@@ -34,6 +34,7 @@ __all__ = [
     "open",
     "remove",
     "transaction",
+    "wait_for",
 ]
 
 P = ParamSpec("P")
@@ -73,3 +74,8 @@ def transaction(fn: Callable[P, R]) -> Transaction[P, R]:
 def lock(name: str, ttl: float = 10.0) -> Lock:
     """The lock called ``name``, held for ``ttl`` seconds unless renewed. See ``Lock``."""
     return Lock(default, name, ttl)
+
+
+def wait_for(predicate: Callable[[], object], timeout: float | None = None) -> bool:
+    """Block until ``predicate()`` is true of this node's copy of the data; False if ``timeout`` passes first."""
+    return default().wait_for(predicate, timeout)

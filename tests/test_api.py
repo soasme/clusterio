@@ -255,3 +255,13 @@ def test_bad_peers() -> None:
         clusterio.cluster.parse_peers("a=1:2,b")
     with pytest.raises(ValueError):
         Cluster(node="z", peers={"a": "127.0.0.1:1"})
+
+
+@clusterio.transaction
+def waits() -> None:
+    clusterio.wait_for(lambda: True)
+
+
+def test_a_transaction_cannot_wait(cluster: Cluster) -> None:
+    with pytest.raises(RuntimeError):
+        cluster.transaction(waits.fn)()

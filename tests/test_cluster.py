@@ -251,3 +251,40 @@ def test_clusterio_run_with_options_and_a_file(tmp_path: Path) -> None:
     assert done.returncode == 3, done.stderr
     with Cluster(node="x", data=tmp_path / "x") as c:
         assert c.dict("d")["k"] == 1
+
+
+def test_wait_for_wakes_when_another_node_writes(nodes: Nodes) -> None:
+    writer, reader = list(nodes.nodes.values())[:2]
+    woke: list[float] = []
+
+    def wait() -> None:
+        assert reader.wait_for(lambda: "go" in reader.dict("flags"), timeout=5)
+        woke.append(time.monotonic())
+
+    t = threading.Thread(target=wait)
+    t.start()
+    time.sleep(0.2)
+    start = time.monotonic()
+    writer.dict("flags")["go"] = True
+    t.join()
+    assert woke[0] - start < 0.1  # one replication delay, not a polling interval
+    assert not reader.wait_for(lambda: "never" in reader.dict("flags"), timeout=0.2)
+
+
+def test_a_lock_passes_between_nodes_without_polling(nodes: Nodes) -> None:
+    a, b = list(nodes.nodes.values())[:2]
+    held = a.lock("baton", ttl=5)
+    held.acquire()
+    got: list[float] = []
+
+    def take() -> None:
+        with b.lock("baton", ttl=5):
+            got.append(time.monotonic())
+
+    t = threading.Thread(target=take)
+    t.start()
+    time.sleep(0.3)
+    start = time.monotonic()
+    held.release()
+    t.join()
+    assert got[0] - start < 0.1

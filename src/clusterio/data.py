@@ -257,12 +257,15 @@ class Lock:
 
     def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
         deadline = None if timeout < 0 else time.monotonic() + timeout
-        delay = 0.01
         while not self._acquire(self.name, self._owner, self.ttl):
             if not blocking or (deadline is not None and time.monotonic() >= deadline):
                 return False
-            time.sleep(delay)
-            delay = min(delay * 2, self.ttl / 3, 0.5)
+            # Wait for a release, or for the holder's lease to lapse.
+            held = Dict(self._cluster, "clusterio.locks").get(self.name)
+            lapse = held["expires"] - time.time() if held else 0.0
+            left = None if deadline is None else deadline - time.monotonic()
+            wait = max(0.0, lapse if left is None else min(lapse, left))
+            self._cluster().wait_for(lambda: not self.locked(), timeout=wait)
         self._stop.clear()
         self._renewer = threading.Thread(target=self._renew, name=f"clusterio-lock-{self.name}", daemon=True)
         self._renewer.start()

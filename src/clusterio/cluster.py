@@ -76,6 +76,8 @@ class Cluster:
         self._pending: dict[str, tuple[str, concurrent.futures.Future[Any], float, int | None]] = {}
         self._readers = threading.local()
         self._halted = False
+        self._changed = threading.Condition()  # notified after each batch of entries is applied
+        self._version = 0
         self._loop = asyncio.new_event_loop()
         self._started: concurrent.futures.Future[None] = concurrent.futures.Future()
         self._thread = threading.Thread(target=self._run, name=f"clusterio-{self.node}", daemon=True)
@@ -107,6 +109,26 @@ class Cluster:
 
     def now(self) -> float:
         return now()
+
+    def wait_for(self, predicate: Callable[[], object], timeout: float | None = None) -> bool:
+        """Block until ``predicate()`` is true of this node's copy; False if ``timeout`` passes first.
+
+        The predicate runs now and again each time this node applies entries.
+        """
+        if store.applying() is not None:
+            raise RuntimeError("a transaction cannot wait: it would stop the log it waits on")
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            with self._changed:
+                seen = self._version
+            if predicate():
+                return True
+            with self._changed:
+                while self._version == seen:
+                    remaining = None if deadline is None else deadline - time.monotonic()
+                    if remaining is not None and remaining <= 0:
+                        return False
+                    self._changed.wait(remaining)
 
     def _self(self) -> Cluster:
         return self
@@ -247,6 +269,9 @@ class Cluster:
             pending = self._pending.pop(result.id, None) if result.id else None
             if pending:
                 pending[1].set_result(result)
+        with self._changed:
+            self._version += 1
+            self._changed.notify_all()
 
 
 _default: Cluster | None = None
