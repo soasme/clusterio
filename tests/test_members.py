@@ -283,3 +283,17 @@ def test_a_node_yet_to_join_cannot_add_members(tmp_path: Path) -> None:
             d.add_member("e", f"127.0.0.1:{ports[1]}")
     finally:
         nodes.close()
+
+
+def test_a_candidate_counts_only_the_votes_of_members() -> None:
+    """A vote from a server out of its configuration, as from one a truncated change had added, wins nothing."""
+    from clusterio.raft import Node
+
+    node = Node(id="a", members=("a", "b", "c"))
+    node.timeout()
+    assert node.role == "candidate"
+    for stranger in ("d", "e", "f"):
+        node.receive_vote(node.term, stranger, True)
+    assert node.role == "candidate"
+    node.receive_vote(node.term, "b", True)
+    assert node.role == "leader"

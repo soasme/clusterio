@@ -129,6 +129,7 @@ def main(command: list[str]) -> int:
 if __name__ == "__main__":
     # The simulation first, as it is quicker; then Tanny on the node's own models.
     default = (
-        "uv run pytest -x -q tests/test_raft.py && uv run tanny check --workers 4 --root src tests/specs/node_models.py"
+        "uv run pytest -x -q tests/test_members.py::test_a_candidate_counts_only_the_votes_of_members tests/test_raft.py"
+        " && uv run tanny check --workers 4 --root src tests/specs/node_models.py"
     )
     sys.exit(main(sys.argv[1:] or ["sh", "-c", default]))
