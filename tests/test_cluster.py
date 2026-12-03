@@ -465,3 +465,28 @@ def test_clusterio_run_says_why_a_node_cannot_start(tmp_path: Path) -> None:
     assert done.returncode != 0
     assert "clusterio: " in done.stderr and "in use by a running node" in done.stderr
     assert "Traceback" not in done.stderr
+
+
+def stamp() -> list[float]:
+    return [clusterio.now(), clusterio.now()]
+
+
+clusterio.transaction(stamp)
+
+
+def test_every_node_names_the_same_leader_and_tells_the_time_of_an_entry(nodes: Nodes) -> None:
+    leader = nodes.leader()
+    eventually(lambda: all(c.leader == leader for c in nodes.nodes.values()))
+    assert all(c.status()["leader"] == leader for c in nodes.nodes.values())
+    assert all(f"node={name!r}" in repr(c) for name, c in nodes.nodes.items())
+
+    follower = nodes.nodes[nodes.follower()]
+    before = time.time()
+    assert before - 1 <= follower.now() <= time.time() + 1  # outside a transaction, this node's clock
+    made = follower.transaction(stamp)()
+    assert made[0] == made[1] and before - 1 <= made[0] <= time.time() + 1  # the entry's time, fixed
+
+    nodes.stop(leader)  # an election: no leader, then a new one every node names
+    new = nodes.leader()
+    assert new != leader
+    eventually(lambda: all(c.leader == new for c in nodes.nodes.values()))
