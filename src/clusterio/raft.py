@@ -327,7 +327,9 @@ def snapshot_agrees(
                 configuration(s.members, s.base_config, s.configs),
                 configuration(prime(s.members), prime(s.base_config), prime(s.configs)),
             )
-            and changes_settled(s.base_index, s.base_term, s.terms, s.configs, s.commit_index, s.term),
+            # changes_settled, said again: a clause that called it would agree with any bug in it.
+            and all(len(c) == 0 for c in s.configs[s.commit_index - s.base_index :])
+            and term_at(s.base_index, s.base_term, s.terms, s.commit_index) == s.term,
         )
     ),
     leaders_only_append=ActionInvariant(
