@@ -409,3 +409,56 @@ def test_an_undo_that_fails_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level("ERROR", logger="clusterio"):
         gate.set()
         wait_until(lambda: "could not undo" in caplog.text)
+
+
+def test_locked_is_as_asyncios(cluster: Cluster) -> None:
+    async def states(t: Any, permits: int) -> list[bool]:
+        seen = [t.locked()]
+        for _ in range(permits):
+            await t.acquire()
+            seen.append(t.locked())
+        for _ in range(permits):
+            t.release()
+        return [*seen, t.locked()]
+
+    async def main() -> None:
+        assert await states(cluster.aio.lock("l"), 1) == await states(asyncio.Lock(), 1)
+        assert await states(cluster.aio.semaphore("s", 2), 2) == await states(asyncio.Semaphore(2), 2)
+
+    run(main())
+
+
+def test_an_aborted_barrier_breaks_its_waiters_and_later_ones(cluster: Cluster) -> None:
+    async def main() -> None:
+        b = cluster.aio.barrier("b", 3)
+        waiting = [asyncio.ensure_future(b.wait()) for _ in range(2)]
+        deadline = time.monotonic() + 5
+        while b.n_waiting < 2 and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert b.n_waiting == 2 and not b.broken
+        await b.abort()
+        for w in waiting:
+            with pytest.raises(BrokenBarrierError):
+                await w
+        assert b.broken
+        with pytest.raises(BrokenBarrierError):
+            await b.wait()
+        await b.reset()
+        assert not b.broken and b.n_waiting == 0
+
+    run(main())
+
+
+def test_each_aio_repr_reads_as_the_call_that_makes_it(cluster: Cluster) -> None:
+    import types
+
+    namespace = {"clusterio": types.SimpleNamespace(aio=cluster.aio)}
+    for made in [
+        cluster.aio.lock("l", ttl=3),
+        cluster.aio.semaphore("s", 2, ttl=4),
+        cluster.aio.event("e"),
+        cluster.aio.barrier("b", 3),
+        cluster.aio.queue("q", maxsize=5),
+    ]:
+        again = eval(repr(made), namespace)  # noqa: S307  # our own repr
+        assert type(again) is type(made) and repr(again) == repr(made)
