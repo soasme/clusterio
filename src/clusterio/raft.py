@@ -146,7 +146,7 @@ def keeps_committed(terms: list[int], commit_index: int, prev_log_index: int, en
     ``RaftSpec`` checks across a cluster. A node assumes it.
     """
     return all(
-        implies(prev_log_index + k + 1 <= commit_index, entry_terms[k] == term_of(terms, prev_log_index + k + 1))
+        prev_log_index + k + 1 > commit_index or entry_terms[k] == term_of(terms, prev_log_index + k + 1)
         for k in range(len(entry_terms))
     )
 

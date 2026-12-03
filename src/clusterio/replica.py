@@ -9,6 +9,7 @@ delivers messages to the node's actions, and keeps time, calling
 
 from __future__ import annotations
 
+import logging
 import random
 from collections.abc import Sequence
 from typing import Any
@@ -19,6 +20,24 @@ from .store import Store
 
 HEARTBEAT = 0.05
 ELECTION = (0.15, 0.3)
+
+log = logging.getLogger("clusterio")
+
+# The fields of each message a node receives, and their types; a count is an int of at least 0.
+FIELDS: dict[str, dict[str, type]] = {
+    "request_vote": {"term": int, "source": str, "last_log_term": int, "last_log_index": int},
+    "vote": {"term": int, "source": str, "granted": bool},
+    "append_entries": {
+        "term": int,
+        "source": str,
+        "prev_log_index": int,
+        "prev_log_term": int,
+        "leader_commit": int,
+        "entry_terms": list,
+        "entry_values": list,
+    },
+    "appended": {"term": int, "source": str, "success": bool, "match_index": int},
+}
 
 
 class Replica:
@@ -109,7 +128,42 @@ class Replica:
 
     # Messages.
 
+    def accepts(self, m: object) -> bool:
+        """Whether ``m`` is a message the node's actions take: what their ``Requires`` say, checked here.
+
+        A message that is not is dropped, which Raft allows of any message.
+        """
+        if not isinstance(m, dict) or m.get("type") not in FIELDS or m.get("dest") != self.node.id:
+            return False
+        for name, kind in FIELDS[m["type"]].items():
+            value = m.get(name)
+            if kind is int and (type(value) is not int or value < 0):
+                return False
+            if kind is not int and type(value) is not kind:
+                return False
+        node = self.node
+        if m["source"] not in node.peers:
+            return False
+        if m["type"] == "appended":
+            return m["match_index"] <= len(node.terms) or m["term"] != node.term  # a stale answer is ignored anyway
+        if m["type"] == "append_entries":
+            terms, values = m["entry_terms"], m["entry_values"]
+            if not all(type(t) is int for t in terms) or not all(type(v) is str for v in values):
+                return False
+            if not raft.well_formed(m["term"], m["prev_log_index"], m["prev_log_term"], terms, values):
+                return False
+            if m["term"] >= node.term and not raft.keeps_committed(
+                node.terms, node.commit_index, m["prev_log_index"], terms
+            ):
+                # No leader sends this: Raft is broken somewhere. Refuse it rather than lose a committed entry.
+                log.error("node %s refused entries from %s that contradict its committed log", node.id, m["source"])
+                return False
+        return True
+
     def receive(self, m: dict[str, Any]) -> list[Message]:
+        """Deliver ``m`` to the node's action for its type; a message the node does not accept is dropped."""
+        if not self.accepts(m):
+            return []
         node = self.node
         kind = m["type"]
         if kind == "request_vote":
@@ -134,8 +188,8 @@ class Replica:
             out = node.receive_appended(m["term"], m["source"], m["success"], m["match_index"])
             if m["term"] == node.term:
                 self.heard[m["source"]] = self.now
-        else:
-            raise ValueError(f"unknown message type {kind!r}")
+        else:  # accepts() let no other type through
+            raise AssertionError(kind)
         return self._step(out)
 
     # Helpers.
