@@ -206,3 +206,24 @@ def test_comparisons_with_other_types(tmp_path: Path) -> None:
         assert d != 5 and lst != "x" and d != lst
         assert d == {} and lst == []
         assert repr(d) == "clusterio.dict('d')" and repr(lst) == "clusterio.list('l')"
+
+
+def test_the_nodes_own_thread_cannot_wait_on_the_node(tmp_path: Path) -> None:
+    with Cluster(data=tmp_path) as c:
+        raised: list[BaseException] = []
+        done = threading.Event()
+
+        def on_the_loop() -> None:
+            for call in (lambda: c.dict("d").__setitem__("k", 1), lambda: c.wait_for(lambda: True), c.sync):
+                try:
+                    call()
+                except RuntimeError as e:
+                    raised.append(e)
+            raised.append(c.status())  # type: ignore[arg-type]  # a snapshot, not a wait
+            done.set()
+
+        c._loop.call_soon_threadsafe(on_the_loop)
+        assert done.wait(5)
+        assert len(raised) == 4 and all("own thread" in str(e) for e in raised[:3])
+        c.dict("d")["k"] = 2
+        assert c.dict("d")["k"] == 2

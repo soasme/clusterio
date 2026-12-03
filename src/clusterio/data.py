@@ -245,10 +245,13 @@ class _Writer(io.BytesIO):
         self._append = append
 
     def close(self) -> None:
-        if not self.closed:
+        if self.closed:
+            return
+        try:
             data = base64.b64encode(self.getvalue()).decode()
             _write(self._cluster, "file_write", self._path, data, self._append)
-        super().close()
+        finally:
+            super().close()  # closed even if the write raised, as a file is: never written twice, nor by the collector
 
 
 def open_file(cluster: Getter, path: str, mode: str = "r", encoding: str | None = None) -> File:

@@ -199,7 +199,7 @@ class Cluster:
                 "closed": self._closed,
             }
 
-        if not self._loop.is_running():  # closed: nothing changes it any more
+        if not self._loop.is_running() or threading.current_thread() is self._thread:  # nothing changes it meanwhile
             return snapshot()
         future: concurrent.futures.Future[builtins.dict[str, Any]] = concurrent.futures.Future()
         self._loop.call_soon_threadsafe(lambda: future.set_result(snapshot()))
@@ -232,6 +232,10 @@ class Cluster:
         self._wake()
 
     def _check_open(self) -> None:
+        if threading.current_thread() is self._thread:
+            # Code run by the node itself, such as a file's finalizer when the collector runs here: waiting on the
+            # node from its own thread would wait forever.
+            raise RuntimeError(f"node {self.node}'s own thread cannot wait on the node")
         if self._closed:
             raise RuntimeError(f"node {self.node} is closed")
         if self._halted:
