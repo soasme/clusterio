@@ -303,7 +303,9 @@ def test_wait_for_wakes_when_another_node_writes(nodes: Nodes) -> None:
     start = time.monotonic()
     writer.dict("flags")["go"] = True
     t.join()
-    assert woke[0] - start < 0.1  # one replication delay, not a polling interval
+    # Woken by the apply: without it, wait_for sleeps to its 5 s timeout. The bound leaves room for a busy CI runner,
+    # where one replication took 0.21 s.
+    assert woke[0] - start < 1.0
     assert not reader.wait_for(lambda: "never" in reader.dict("flags"), timeout=0.2)
 
 
@@ -323,7 +325,7 @@ def test_a_lock_passes_between_nodes_without_polling(nodes: Nodes) -> None:
     start = time.monotonic()
     held.release()
     t.join()
-    assert got[0] - start < 0.1
+    assert got[0] - start < 1.0  # woken by the release, not by the lease lapsing 5 s on; room for a busy runner
 
 
 def test_a_read_after_sync_sees_every_write_that_completed_before_it(nodes: Nodes) -> None:
