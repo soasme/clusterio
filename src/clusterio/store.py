@@ -97,28 +97,35 @@ def is_utf8(text: str) -> bool:
     return True
 
 
+_CONTAINERS = (dict, list, tuple)
+
+
 def _check_value(value: Any, depth: int) -> None:
-    if isinstance(value, (dict, list, tuple)) and depth <= 0:
+    """Refuse non-str dict keys and nesting past ``depth``; calls itself only for containers, as most items are not."""
+    if not isinstance(value, _CONTAINERS):
+        return
+    if depth <= 0:
         raise ValueError(f"lists and dicts nest more than {MAX_DEPTH} deep in a clusterio value")
     if isinstance(value, dict):
-        for k, v in value.items():
+        for k in value:
             if not isinstance(k, str):
                 raise TypeError(f"keys of a dict in a JSON value are str, not {type(k).__name__}: {k!r}")
-            _check_value(v, depth - 1)
-    elif isinstance(value, (list, tuple)):
-        for v in value:
+        items = value.values()
+    else:
+        items = value
+    for v in items:
+        if isinstance(v, _CONTAINERS):
             _check_value(v, depth - 1)
 
 
 def _depth(value: Any) -> int:
     """How deep lists and dicts nest in a value JSON gave, counting up to ``ENTRY_DEPTH + 1``."""
-    deepest, level = 0, [value]
+    deepest, level = 0, [value] if isinstance(value, (dict, list)) else []
     while deepest <= ENTRY_DEPTH:
-        containers = [x for x in level if isinstance(x, (dict, list))]
-        if not containers:
+        if not level:
             break
         deepest += 1
-        level = [v for x in containers for v in (x.values() if isinstance(x, dict) else x)]
+        level = [v for x in level for v in (x.values() if isinstance(x, dict) else x) if isinstance(v, (dict, list))]
     return deepest
 
 
