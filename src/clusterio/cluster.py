@@ -75,7 +75,8 @@ class Cluster:
         # Writes not applied yet: entry, future, when to send again, and the term this node appended it in as leader.
         self._pending: dict[str, tuple[str, concurrent.futures.Future[Any], float, int | None]] = {}
         self._readers = threading.local()
-        self._halted = False
+        self._halted = False  # stopped applying the log: it still stores and votes
+        self._failed = False  # stopped taking part in Raft at all, after a failed step
         self._changed = threading.Condition()  # notified after each batch of entries is applied
         self._version = 0
         self._loop = asyncio.new_event_loop()
@@ -217,21 +218,38 @@ class Cluster:
         while True:
             await asyncio.sleep(TICK)
             now = time.monotonic()
-            self._send(self.raft.tick(now))
-            for rid, (entry, future, due, appended) in list(self._pending.items()):
-                if future.done():
-                    del self._pending[rid]
-                elif now >= due and not (self.raft.role == "leader" and appended == self.raft.term):
-                    self._forward(rid, entry, future)
-            self._apply()
+            if self._failed:
+                continue
+            try:
+                self._send(self.raft.tick(now))
+                for rid, (entry, future, due, appended) in list(self._pending.items()):
+                    if future.done():
+                        del self._pending[rid]
+                    elif now >= due and not (self.raft.role == "leader" and appended == self.raft.term):
+                        self._forward(rid, entry, future)
+                self._apply()
+            except Exception:
+                log.exception("node %s stopped: its clock failed", self.node)
+                self._failed = self._halted = True
 
     def _farewell(self) -> None:
         """A leader that leaves tells every peer how far the log is committed."""
         self._send(self.raft.heartbeat())
 
     def _deliver(self, message: builtins.dict[str, Any]) -> None:
-        if message["type"] == "forward":
-            self._send(self.raft.propose([message["entry"]]) or [])
+        if self._failed:
+            return
+        try:
+            self._receive(message)
+        except Exception:
+            # A bug, not a bad message: those are dropped. Stop this node rather than run on from a half-made step.
+            log.exception("node %s stopped: it failed to take a message", self.node)
+            self._failed = self._halted = True
+
+    def _receive(self, message: builtins.dict[str, Any]) -> None:
+        if message.get("type") == "forward":
+            if type(message.get("entry")) is str and message.get("source") in self.peers:
+                self._send(self.raft.propose([message["entry"]]) or [])
         else:
             leader = self.raft.leader
             self._send(self.raft.receive(message))
@@ -253,7 +271,15 @@ class Cluster:
         if out is not None:
             self._send(out)
         elif self.raft.leader and self.transport:
-            self.transport.send({"type": "forward", "term": self.raft.term, "dest": self.raft.leader, "entry": entry})
+            self.transport.send(
+                {
+                    "type": "forward",
+                    "term": self.raft.term,
+                    "source": self.node,
+                    "dest": self.raft.leader,
+                    "entry": entry,
+                }
+            )
 
     def _send(self, messages: builtins.list[builtins.dict[str, Any]]) -> None:
         if self.transport:

@@ -4,13 +4,19 @@ Each node dials every peer and sends on that connection; it reads on the
 connections peers dial to it. A message waits, in a bounded queue, while its
 peer is being dialled; messages to a peer that cannot be reached are
 dropped when the queue is full or the connection breaks: Raft sends again.
+
+Every frame carries a fingerprint of the cluster's configuration, every
+node's name and address. A node refuses frames from a node configured
+otherwise, which would count a majority otherwise, and says so in its log.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
+import logging
 import socket
 import struct
 from collections.abc import Callable
@@ -19,9 +25,17 @@ from typing import Any
 from .store import dumps
 
 QUEUE = 10_000
+MAX_FRAME = 256 * 2**20  # bytes; a larger frame closes the connection
 RETRY = 0.02
 DRAIN = 0.5
 HEADER = struct.Struct(">I")
+
+log = logging.getLogger("clusterio")
+
+
+def fingerprint(addresses: dict[str, str]) -> str:
+    """Names the configuration: two nodes with the same fingerprint count the same majority."""
+    return hashlib.sha256(dumps(sorted(addresses.items())).encode()).hexdigest()[:16]
 
 
 def split_address(address: str) -> tuple[str, int]:
@@ -37,6 +51,7 @@ class Transport:
         self.queues: dict[str, asyncio.Queue[bytes]] = {}
         self.tasks: set[asyncio.Task[Any]] = set()
         self.server: asyncio.Server | None = None
+        self.cluster = fingerprint(addresses)
 
     async def start(self) -> None:
         host, port = split_address(self.addresses[self.me])
@@ -59,7 +74,7 @@ class Transport:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     def send(self, message: dict[str, Any]) -> None:
-        frame = dumps(message).encode()
+        frame = dumps({**message, "cluster": self.cluster}).encode()
         with contextlib.suppress(asyncio.QueueFull):
             self.queues[message["dest"]].put_nowait(HEADER.pack(len(frame)) + frame)
 
@@ -91,7 +106,21 @@ class Transport:
         try:
             while True:
                 (size,) = HEADER.unpack(await reader.readexactly(HEADER.size))
-                self.deliver(json.loads(await reader.readexactly(size)))
+                if size > MAX_FRAME:
+                    log.warning("node %s closed a connection that sent a frame of %d bytes", self.me, size)
+                    return
+                message = json.loads(await reader.readexactly(size))
+                if not isinstance(message, dict):
+                    continue
+                if message.get("cluster") != self.cluster:
+                    log.warning(
+                        "node %s refused a connection from a node configured with other peers (source %r): "
+                        "every node needs the same CLUSTERIO_PEERS",
+                        self.me,
+                        message.get("source"),
+                    )
+                    return
+                self.deliver(message)
         except (OSError, asyncio.IncompleteReadError, ValueError):
             pass
         finally:
