@@ -183,8 +183,11 @@ def run_clients(h: Harness, seconds: float, op: Any, clients: int = 6) -> None:
         t.start()
     for t in threads:
         t.join()
-    h.heal()
+    # Stop the nemesis before healing: one caught mid-crash has marked its node down but not yet closed it, and
+    # restarting the node then would find its data still held.
+    h.stop.set()
     nemesis.join()
+    h.heal()
 
 
 def describe(nodes: list[Cluster]) -> str:
