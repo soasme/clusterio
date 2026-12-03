@@ -27,8 +27,11 @@ users.pop("alan")
 del users["grace"]
 ```
 
-Every method of `dict` works, because `Dict` is a `MutableMapping`. `pop`,
-`setdefault`, `update` and `clear` each run as one step on every node.
+Every method of `dict` works. Each write method (`pop`, `popitem`,
+`setdefault`, `update`, `|=`, `clear`) runs as one step on every node.
+`items()`, `keys()`, `values()` and `copy()` read once and give a snapshot,
+a builtin dict or its view, so they never see a write half-way; `|` gives
+a builtin dict.
 
 ## list
 
@@ -44,9 +47,14 @@ jobs.insert(0, {"id": 0})
 jobs[1] = {"id": 2, "retry": True}
 ```
 
-`List` is a `MutableSequence`: indexing, slicing for reads, `append`,
-`extend`, `insert`, `pop`, `remove` and the rest. `pop` is atomic, so two
-workers that pop the same list never get the same item.
+Every method of `list` works, and slices can be read but not assigned. Each
+write method (`append`, `extend`, `+=`, `insert`, `pop`, `remove`,
+`reverse`, `sort`, `clear`) runs as one step on every node, so two workers
+that pop the same list never get the same item, and two that remove
+different items never remove a third. `sort` takes no `key`, which could
+not run on every node: sort a copy, or in a [transaction](transactions.md).
+`index`, `count`, `copy()`, `reversed()` and `+` read once; `copy()` and
+`+` give a builtin list.
 
 ## Files
 

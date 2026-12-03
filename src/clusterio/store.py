@@ -194,6 +194,11 @@ def dict_keys(conn: sqlite3.Connection, name: str) -> list[str]:
     return [k for (k,) in conn.execute("SELECT key FROM dicts WHERE name = ? ORDER BY rowid", (name,))]
 
 
+def dict_items(conn: sqlite3.Connection, name: str) -> list[tuple[str, Any]]:
+    rows = conn.execute("SELECT key, value FROM dicts WHERE name = ? ORDER BY rowid", (name,))
+    return [(k, json.loads(v)) for k, v in rows]
+
+
 def dict_len(conn: sqlite3.Connection, name: str) -> int:
     return conn.execute("SELECT count(*) FROM dicts WHERE name = ?", (name,)).fetchone()[0]
 
@@ -285,6 +290,15 @@ def dict_setdefault(conn: sqlite3.Connection, name: str, key: str, value: Any) -
         return value
 
 
+def dict_popitem(conn: sqlite3.Connection, name: str) -> list[Any]:
+    """The last key inserted and its value, removed, as ``dict.popitem``."""
+    row = conn.execute("SELECT key, value FROM dicts WHERE name = ? ORDER BY rowid DESC LIMIT 1", (name,)).fetchone()
+    if row is None:
+        raise KeyError("popitem(): dictionary is empty")
+    dict_delete(conn, name, row[0])
+    return [row[0], json.loads(row[1])]
+
+
 def dict_clear(conn: sqlite3.Connection, name: str) -> None:
     conn.execute("DELETE FROM dicts WHERE name = ?", (name,))
 
@@ -318,6 +332,27 @@ def list_pop(conn: sqlite3.Connection, name: str, index: int) -> Any:
 
 def list_clear(conn: sqlite3.Connection, name: str) -> None:
     conn.execute("DELETE FROM lists WHERE name = ?", (name,))
+
+
+def list_remove(conn: sqlite3.Connection, name: str, value: Any) -> None:
+    """Remove the first item equal to ``value``, as ``list.remove``."""
+    try:
+        index = list_values(conn, name).index(value)
+    except ValueError:
+        raise ValueError("list.remove(x): x not in list") from None
+    list_pop(conn, name, index)
+
+
+def list_reverse(conn: sqlite3.Connection, name: str) -> None:
+    values = list_values(conn, name)
+    list_clear(conn, name)
+    list_extend(conn, name, values[::-1])
+
+
+def list_sort(conn: sqlite3.Connection, name: str, reverse: bool) -> None:
+    values = sorted(list_values(conn, name), reverse=reverse)
+    list_clear(conn, name)
+    list_extend(conn, name, values)
 
 
 def file_write(conn: sqlite3.Connection, path: str, data: str, append: bool) -> None:
@@ -369,11 +404,15 @@ OPS: dict[str, Callable[..., Any]] = {
         dict_pop,
         dict_setdefault,
         dict_clear,
+        dict_popitem,
         list_set,
         list_insert,
         list_extend,
         list_pop,
         list_clear,
+        list_remove,
+        list_reverse,
+        list_sort,
         file_write,
         file_remove,
         noop,

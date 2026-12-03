@@ -9,8 +9,8 @@ and each between its call and its return.
 
 ## Each operation is atomic
 
-`list.pop`, `dict.pop`, `dict.setdefault`, `dict.update`, a file write and a
-transaction each run as one step on every node. A read followed by a write,
+Every write method of a dict, list or set, a file write, and a transaction
+each run as one step on every node. A read followed by a write,
 `d[k] = d[k] + 1`, is two steps, and another node can write in between: put
 them in a [transaction](transactions.md).
 

@@ -20,9 +20,9 @@ def cluster(tmp_path: Path) -> Iterator[Cluster]:
         yield c
 
 
-def outcome(f, *args):
+def outcome(f, *args, **kwargs):
     try:
-        return ("ok", f(*args))
+        return ("ok", f(*args, **kwargs))
     except Exception as e:
         return ("raised", type(e))
 
@@ -34,10 +34,24 @@ def test_dict_behaves_like_dict(cluster: Cluster, seed: int) -> None:
     keys = ["a", "b", "c", "d"]
     for _ in range(150):
         k, v = rng.choice(keys), rng.choice([0, 1.5, "x", None, True, [1, 2], {"n": [None]}])
-        op = rng.randrange(9)
+        op = rng.randrange(13)
         if op == 0:
             shared[k] = v
             model[k] = v
+        elif op == 8:
+            assert outcome(shared.popitem) == outcome(model.popitem)
+        elif op == 9:
+            assert list(shared.items()) == list(model.items())
+            assert list(shared.keys()) == list(model.keys()) and list(shared.values()) == list(model.values())
+            assert shared.items() == model.items() and ((k, v) in shared.items()) == ((k, v) in model.items())
+        elif op == 10:
+            other = {k: v, "e": 1}
+            assert shared | other == model | other and other | shared == other | model
+            shared |= other
+            model |= other
+        elif op == 11:
+            assert shared.copy() == model.copy() and shared == model and shared == cluster.dict("d")
+            assert outcome(shared.get, k) == outcome(model.get, k)
         elif op == 1:
             assert outcome(shared.__delitem__, k) == outcome(model.__delitem__, k)
         elif op == 2:
@@ -65,8 +79,8 @@ def test_list_behaves_like_list(cluster: Cluster, seed: int) -> None:
     rng = random.Random(seed)
     shared, model = cluster.list("l"), []
     for _ in range(150):
-        i, v = rng.randint(-6, 6), rng.choice([0, "x", None, [1], {"a": 1}])
-        op = rng.randrange(8)
+        i, v = rng.randint(-6, 6), rng.choice([0, 3, -2, 1.5, True, "x", "b", None, [1], {"a": 1}])
+        op = rng.randrange(14)
         if op == 0:
             shared.append(v)
             model.append(v)
@@ -86,6 +100,30 @@ def test_list_behaves_like_list(cluster: Cluster, seed: int) -> None:
             model.extend([v, v])
         elif op == 7:
             assert outcome(shared.__getitem__, i) == outcome(model.__getitem__, i)
+        elif op == 8:
+            assert outcome(shared.remove, v) == outcome(model.remove, v)
+        elif op == 9:
+            shared.reverse()
+            model.reverse()
+        elif op == 10:
+            reverse = rng.random() < 0.5
+            before = list(model)
+            got = outcome(shared.sort, reverse=reverse)
+            assert got == outcome(model.sort, reverse=reverse)
+            if got[0] == "raised":  # list.sort may leave the list half sorted; clusterio leaves it as it was
+                assert list(shared) == before
+                model[:] = before
+        elif op == 11:
+            assert outcome(shared.index, v) == outcome(model.index, v)
+            assert outcome(shared.index, v, 1, 4) == outcome(model.index, v, 1, 4)
+            assert shared.count(v) == model.count(v)
+        elif op == 12:
+            assert list(reversed(shared)) == list(reversed(model))
+            assert shared + [v] == model + [v] and [v] + shared == [v] + model
+            assert shared.copy() == model.copy()
+        elif op == 13:
+            shared += [v]
+            model += [v]
         assert list(shared) == model
         assert shared[1:3] == model[1:3]
         assert len(shared) == len(model)
@@ -93,6 +131,11 @@ def test_list_behaves_like_list(cluster: Cluster, seed: int) -> None:
     assert v in shared or v not in model
     shared.clear()
     assert list(shared) == []
+
+
+def test_list_sort_takes_no_key(cluster: Cluster) -> None:
+    with pytest.raises(TypeError):
+        cluster.list("l").sort(key=len)  # type: ignore[arg-type]
 
 
 def test_keys_and_values_are_checked(cluster: Cluster) -> None:

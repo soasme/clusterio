@@ -9,14 +9,15 @@ default node, configured by the [environment](configuration.md); a
 ### clusterio.dict(name)
 
 The dict called `name`, shared by the cluster: a `Dict`, which is a
-`collections.abc.MutableMapping` with `str` keys and JSON values. `pop`,
-`setdefault`, `update` and `clear` are atomic. See [Shared data](data.md#dict).
+`collections.abc.MutableMapping` with `str` keys and JSON values. Each
+write method is atomic; `items()`, `keys()`, `values()` and `copy()` are
+snapshots. See [Shared data](data.md#dict).
 
 ### clusterio.list(name)
 
 The list called `name`: a `List`, which is a
 `collections.abc.MutableSequence` of JSON values. Slices can be read, not
-assigned. `pop` is atomic. See [Shared data](data.md#list).
+assigned. Each write method is atomic; `sort` takes no `key`. See [Shared data](data.md#list).
 
 ### clusterio.open(path, mode="r", encoding=None)
 

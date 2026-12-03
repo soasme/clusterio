@@ -11,8 +11,18 @@ import base64
 import builtins
 import functools
 import io
+import sys
 import types
-from collections.abc import Callable, Iterable, Iterator, MutableMapping, MutableSequence
+from collections.abc import (
+    Callable,
+    ItemsView,
+    Iterable,
+    Iterator,
+    KeysView,
+    MutableMapping,
+    MutableSequence,
+    ValuesView,
+)
 from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar, overload
 
 from . import store
@@ -95,6 +105,44 @@ class Dict(MutableMapping[str, Any]):
     def clear(self) -> None:
         _write(self._cluster, "dict_clear", self.name)
 
+    def popitem(self) -> tuple[str, Any]:
+        """Remove and return the last key inserted and its value, atomically."""
+        key, value = _write(self._cluster, "dict_popitem", self.name)
+        return key, value
+
+    # Reads of many keys read once, so they see one state, not a write in the middle.
+
+    def items(self) -> ItemsView[str, Any]:  # type: ignore[override]
+        """A snapshot: the items as of one read, as a builtin dict's view."""
+        return self.copy().items()
+
+    def keys(self) -> KeysView[str]:  # type: ignore[override]
+        return self.copy().keys()
+
+    def values(self) -> ValuesView[Any]:  # type: ignore[override]
+        return self.copy().values()
+
+    def copy(self) -> builtins.dict[str, Any]:
+        """A builtin dict of the items, as of one read."""
+        return builtins.dict(_read(self._cluster, store.dict_items, self.name))
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (Dict, builtins.dict)):
+            return self.copy() == (other.copy() if isinstance(other, Dict) else other)
+        return NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __or__(self, other: Any) -> builtins.dict[str, Any]:
+        return self.copy() | builtins.dict(other)
+
+    def __ror__(self, other: Any) -> builtins.dict[str, Any]:
+        return builtins.dict(other) | self.copy()
+
+    def __ior__(self, other: Any) -> Dict:
+        self.update(other)
+        return self
+
     def __repr__(self) -> str:
         return f"clusterio.dict({self.name!r})"
 
@@ -141,6 +189,40 @@ class List(MutableSequence[Any]):
 
     def clear(self) -> None:
         _write(self._cluster, "list_clear", self.name)
+
+    def remove(self, value: Any) -> None:
+        """Remove the first item equal to ``value``, atomically; ``ValueError`` if there is none."""
+        _write(self._cluster, "list_remove", self.name, value)
+
+    def reverse(self) -> None:
+        _write(self._cluster, "list_reverse", self.name)
+
+    def sort(self, *, key: None = None, reverse: bool = False) -> None:
+        """Sort the list in place, atomically. With a ``key``, sort a copy, or in a transaction."""
+        if key is not None:
+            raise TypeError("clusterio.list.sort takes no key: a key function cannot run on every node")
+        _write(self._cluster, "list_sort", self.name, bool(reverse))
+
+    # Reads of many items read once, so they see one state, not a write in the middle.
+
+    def copy(self) -> builtins.list[Any]:
+        """A builtin list of the items, as of one read."""
+        return builtins.list(_read(self._cluster, store.list_values, self.name))
+
+    def index(self, value: Any, start: int = 0, stop: int = sys.maxsize) -> int:
+        return self.copy().index(value, start, stop)
+
+    def count(self, value: Any) -> int:
+        return self.copy().count(value)
+
+    def __reversed__(self) -> Iterator[Any]:
+        return reversed(self.copy())
+
+    def __add__(self, other: builtins.list[Any]) -> builtins.list[Any]:
+        return self.copy() + other
+
+    def __radd__(self, other: builtins.list[Any]) -> builtins.list[Any]:
+        return other + self.copy()
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, (List, builtins.list)):

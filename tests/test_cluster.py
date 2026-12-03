@@ -384,3 +384,23 @@ def test_a_script_closes_its_node_at_exit(tmp_path: Path) -> None:
     done = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "closed local"
+
+
+def test_concurrent_removes_on_every_node_remove_exactly_their_items(nodes: Nodes) -> None:
+    clusters = list(nodes.nodes.values())
+    clusters[0].list("l").extend(range(90))
+    for c in clusters:
+        c.sync()
+
+    def remove(c: Cluster, k: int) -> None:
+        shared = c.list("l")
+        for v in range(k, 90, 3):
+            shared.remove(v)
+
+    threads = [threading.Thread(target=remove, args=(c, k)) for k, c in enumerate(clusters) if k < 2]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    clusters[2].sync()
+    assert list(clusters[2].list("l")) == list(range(2, 90, 3))
