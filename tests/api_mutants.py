@@ -224,6 +224,24 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "",
         WIRE,
     ),
+    "a node's data serves any node": (
+        "store.py",
+        "            elif known != claimed:",
+        "            elif False:",
+        FAILURE,
+    ),
+    "a nan timeout is taken": (
+        "coordination.py",
+        "    if timeout is not None and timeout != timeout:\n        raise",
+        "    if False:\n        raise",
+        COORDINATION,
+    ),
+    "a name may be any object": (
+        "data.py",
+        '    if not isinstance(name, str):\n        raise TypeError(f"a clusterio name',
+        '    if False:\n        raise TypeError(f"a clusterio name',
+        COORDINATION,
+    ),
     "the node's own thread waits on itself": (
         "cluster.py",
         "        if threading.current_thread() is self._thread:\n            # Code run by the node itself",
