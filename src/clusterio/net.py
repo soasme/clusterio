@@ -2,9 +2,9 @@
 
 Each node dials every peer and sends on that connection; it reads on the
 connections peers dial to it. A message waits, in a queue bounded in frames
-and bytes, while its
-peer is being dialled; messages to a peer that cannot be reached are
-dropped when the queue is full or the connection breaks: Raft sends again.
+and bytes, while its peer is being dialled; messages to a peer that cannot
+be reached are dropped when the queue is full or the connection breaks:
+Raft sends again.
 
 Every frame carries a fingerprint of the cluster's configuration, every
 node's name and address. A node refuses frames from a node configured
