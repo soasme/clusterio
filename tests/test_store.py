@@ -74,3 +74,28 @@ def test_a_lease_renewed_in_time_is_kept_and_one_that_lapsed_is_not_brought_back
     assert lease(s, 6, 130.5, "_acquire", table, name, 1, "b", 10.0) == 2  # free, with a greater token
     assert lease(s, 7, 131.0, "_renew", table, name, ["a", "b"], 10.0) == ["b"]
     assert lease(s, 8, 131.0, "_renew", table, "no such name", ["a"], 10.0) == []
+
+
+def test_a_transactions_code_is_found_by_importing_its_module(tmp_path: Any, monkeypatch: Any) -> None:
+    """As on a node whose process has not imported the module yet: it imports it by name, or stops."""
+    import sys
+
+    (tmp_path / "late_module.py").write_text(
+        "import clusterio\n\n\ndef set_it(v):\n    clusterio.dict('d')['v'] = v\n    return v\n\n\n"
+        "clusterio.transaction(set_it)  # registers it, as importing a module of transactions does\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "late_module", raising=False)
+    for name in [n for n in store.TRANSACTIONS if n.startswith("late_module:")]:
+        monkeypatch.delitem(store.TRANSACTIONS, name)
+    s = Store(":memory:")
+    [result] = s.apply(1, [entry("r1", 1, "call", "late_module:set_it", [7], {})])
+    assert result.value == 7 and store.dict_get(s.conn, "d", "v") == 7
+    for missing in ("no_such_module_anywhere:f", "late_module:no_such_function"):
+        try:
+            s.apply(2, [entry("r2", 1, "call", missing, [], {})])
+        except store.Missing as e:
+            assert str(e) == missing  # the node stops applying, rather than diverge
+        else:
+            raise AssertionError(f"{missing} was applied")
+    s.close()

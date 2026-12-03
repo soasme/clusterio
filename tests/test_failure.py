@@ -432,3 +432,26 @@ def test_a_closed_node_leaves_no_connection_open(tmp_path: Path) -> None:
     )
     assert done.returncode == 0, done.stderr
     assert "unclosed" not in done.stderr and "ResourceWarning" not in done.stderr, done.stderr
+
+
+def test_a_read_in_flight_when_its_node_closes_returns_and_closes_its_connection(tmp_path: Path) -> None:
+    c = Cluster(data=tmp_path)
+    c.dict("d")["k"] = 1
+    reading, closed = threading.Event(), threading.Event()
+    got: list[Any] = []
+
+    def slow_query(conn: Any, name: str) -> Any:
+        reading.set()
+        assert closed.wait(5)
+        return store.dict_get(conn, name, "k")
+
+    reader = threading.Thread(target=lambda: got.append(c.read(slow_query, "d")), daemon=True)
+    reader.start()
+    assert reading.wait(5)
+    c.close()
+    closed.set()
+    reader.join(5)
+    assert got == [1]  # it finished with the data it had
+    assert c._readers == []  # and its connection was closed, not given back
+    with pytest.raises(RuntimeError, match="closed"):
+        c.dict("d")["k"]
