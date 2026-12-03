@@ -146,5 +146,7 @@ print(lease("primary", "host-a", 10))
 
 Outside a transaction, `clusterio.now()` is `time.time()`. Inside one, it is
 the time the calling node stamped on the entry, so every node that applies
-the entry sees the same time. Use it for expiry, scheduling and timestamps in
+the entry sees the same time; if an earlier entry was stamped later, by a
+node whose clock is ahead, it is that time instead, so time in the shared
+state never goes back (see [Time](consistency.md#time)). Use it for expiry, scheduling and timestamps in
 shared state.

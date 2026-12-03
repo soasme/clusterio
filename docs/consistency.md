@@ -57,9 +57,18 @@ none it acknowledged.
 ## Time
 
 `clusterio.now()` in a transaction is the time the node that made the
-write stamped on its entry. Leases compare it with the holders' clocks, so
-[locks and semaphores](coordination.md#locks-and-semaphores) assume the
-clocks differ by much less than `ttl`. Nothing else depends on clocks.
+write stamped on its entry, or the latest time of an earlier entry if that
+is later: time in the shared state never goes back, so a lease does not
+come back to life when a node with a slow clock writes. Leases compare it
+with the holders' clocks, so [locks and semaphores](coordination.md#locks-and-semaphores)
+assume the clocks differ by much less than `ttl`. Nothing else depends on
+clocks.
+
+The other side of never going back: one write from a node whose clock is
+far ahead moves the shared time there, and it stays until the other
+clocks catch up. Meanwhile leases granted before last until then, and
+`clusterio.now()` stands still. Keep the nodes' clocks synchronized (NTP,
+chrony), and keep a node whose clock jumped forward out of the cluster.
 
 ## Limits
 
