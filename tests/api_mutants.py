@@ -23,6 +23,9 @@ WIRE = ["tests/test_wire.py"]
 FAILURE = ["tests/test_failure.py"]
 RAFT = ["tests/test_raft.py"]
 STORE = ["tests/test_store.py"]
+VALUES = ["tests/test_values.py"]
+FILES = ["tests/test_files.py"]
+TRANSACTIONS = ["tests/test_transactions.py"]
 
 # name: (file, before, after, tests)
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
@@ -70,6 +73,66 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         '_write(self._cluster, "list_remove", self.name, value)',
         "del self[self.index(value)]",
         CLUSTER,
+    ),
+    "a lone surrogate reaches the log": (
+        "store.py",
+        "    _check_utf8(text)\n    return text",
+        "    return text",
+        VALUES,
+    ),
+    "values nest without limit": (
+        "store.py",
+        "if isinstance(value, (dict, list, tuple)) and depth <= 0:",
+        "if False:",
+        VALUES,
+    ),
+    "a leader takes a forward the log cannot hold": (
+        "store.py",
+        "        _check_utf8(text)  # the log stores it as UTF-8\n",
+        "",
+        VALUES,
+    ),
+    "a follower takes entries the log cannot hold": (
+        "replica.py",
+        "type(v) is str and is_utf8(v)",
+        "type(v) is str",
+        VALUES,
+    ),
+    "a path may climb out": (
+        "store.py",
+        'any(part in ("", ".", "..") for part in name.split("/"))',
+        'any(part == "" for part in name.split("/"))',
+        FILES,
+    ),
+    "a file may sit under a file": (
+        "store.py",
+        '        raise NotADirectoryError(20, "Not a directory", path)\n    if _is_directory',
+        "        pass\n    if _is_directory",
+        FILES,
+    ),
+    "a file whose close raised stays open": (
+        "data.py",
+        "        finally:\n            super().close()",
+        "        except BaseException:\n            raise\n        super().close()",
+        FILES,
+    ),
+    "a transaction's result is not checked": (
+        "store.py",
+        "    dumps(result)  # TypeError",
+        "    (result)  # TypeError",
+        TRANSACTIONS,
+    ),
+    "a BaseException from a transaction stops the node": (
+        "store.py",
+        "        except BaseException as e:  # what the entry does",
+        "        except (Exception, SystemExit) as e:  # what the entry does",
+        TRANSACTIONS,
+    ),
+    "an exception that cannot be made again breaks the caller": (
+        "store.py",
+        "    except Exception:  # its arguments came back as text",
+        "    except ZeroDivisionError:  # its arguments came back as text",
+        FAILURE,
     ),
     # Coordination.
     "a semaphore grants one permit too many": (
@@ -160,6 +223,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "and store.parse_entry(entry) is not None",
         "",
         WIRE,
+    ),
+    "the node's own thread waits on itself": (
+        "cluster.py",
+        "        if threading.current_thread() is self._thread:\n            # Code run by the node itself",
+        "        if False:\n            # Code run by the node itself",
+        FAILURE,
     ),
     "a large entry is dropped from its batch": (
         "replica.py",
