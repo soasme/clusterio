@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20 # make check takes about 9 minutes
+    timeout-minutes: 20 # the tests take about 9 minutes; the models run in the spec job
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,7 +35,7 @@ jobs:
           fi
 
       - name: Test
-        run: make check
+        run: make lint types test
 
       - name: Build distributions
         run: uv build
@@ -49,8 +49,29 @@ jobs:
           name: dist
           path: dist/
 
+  # Each model of make spec, a job of its own: Tanny checks one on about one core, for minutes.
+  spec:
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - tests/specs/node_models.py::of_three
+          - tests/specs/node_models.py::of_two_compacting
+          - tests/specs/node_models.py::of_two_adding
+          - tests/specs/node_models.py::joining
+          - tests/specs/node_models.py::alone
+          - tests/specs/raft_models.py::two_servers
+          - tests/specs/raft_models.py::growing
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - run: uv sync
+      - run: make spec-one MODEL=${{ matrix.model }}
+
   publish:
-    needs: build
+    needs: [build, spec]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi

@@ -1,4 +1,4 @@
-.PHONY: check lint types spec test mutants mutants-api spec-deep docs deploy-docs
+.PHONY: check lint types spec spec-one test mutants mutants-api spec-deep docs deploy-docs
 
 # Everything a change must pass.
 check: lint types spec test
@@ -16,6 +16,10 @@ spec:
 
 test:
 	uv run pytest -q
+
+# One model of make spec, as CI runs each: make spec-one MODEL=tests/specs/node_models.py::of_three
+spec-one:
+	uv run tanny check --workers 4 --root src -m $(lastword $(subst ::, ,$(MODEL))) $(firstword $(subst ::, ,$(MODEL)))
 
 # Plant known Raft bugs in clusterio.raft; the tests or the node's models must catch each.
 mutants:
