@@ -449,3 +449,14 @@ def test_a_waiter_whose_timeout_races_the_last_arrival_is_released(
     assert b.wait(0.01) == 0
     monkeypatch.setattr(cluster, "wait_for", original)
     assert not b.broken
+
+
+def test_a_renewer_stops_when_its_node_closes(tmp_path: Path) -> None:
+    c = Cluster(data=tmp_path)
+    lock = c.lock("l", ttl=0.15)
+    lock.acquire()
+    renewer = lock._renewer
+    assert renewer is not None
+    c.close()
+    renewer.join(2)
+    assert not renewer.is_alive() and lock.token is None

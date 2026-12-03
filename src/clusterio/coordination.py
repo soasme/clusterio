@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import logging
 import queue as queue_module
 import secrets
 import threading
@@ -25,6 +26,8 @@ from .data import Dict, Getter, List, Transaction
 
 if TYPE_CHECKING:
     from .cluster import Cluster
+
+log = logging.getLogger("clusterio")
 
 
 def _in_transaction() -> Cluster:
@@ -188,8 +191,13 @@ class _Leases:
                     return
             try:
                 kept = self._keep(self._table, self.name, permits, self.ttl)
-            except Exception:  # unavailable for now: the leases may yet be renewed in time
+            except TimeoutError:  # unavailable for now: the leases may yet be renewed in time
                 continue
+            except Exception:  # the node closed or stopped: the leases lapse
+                log.warning("stopped renewing %r: its node cannot write", self.name, exc_info=True)
+                with self._guard:
+                    self._permits, self._tokens, self._renewer = [], {}, None
+                return
             with self._guard:
                 self._permits = [p for p in self._permits if p in kept or p not in permits]
                 self._tokens = {p: t for p, t in self._tokens.items() if p in self._permits}
