@@ -404,3 +404,62 @@ def test_concurrent_removes_on_every_node_remove_exactly_their_items(nodes: Node
         t.join(60)
     clusters[2].sync()
     assert list(clusters[2].list("l")) == list(range(2, 90, 3))
+
+
+def test_clusterio_run_finds_the_apps_transactions_before_the_node_applies_them(tmp_path: Path) -> None:
+    """A node restarting after a crash applies, as it starts, entries it had not: their code must be loaded."""
+    import sqlite3
+
+    (tmp_path / "appdir").mkdir()
+    (tmp_path / "appdir" / "counter_app.py").write_text(
+        "import sys\n"
+        "import clusterio\n\n\n"
+        "@clusterio.transaction\n"
+        "def bump():\n"
+        "    d = clusterio.dict('d')\n"
+        "    d['n'] = d.get('n', 0) + 1\n"
+        "    return d['n']\n\n\n"
+        "def main():\n"
+        "    print(bump() if sys.argv[1:] == ['write'] else clusterio.dict('d').get('n'))\n"
+    )
+    elsewhere = tmp_path / "elsewhere"  # the app's directory is not the working one
+    elsewhere.mkdir()
+
+    def run(*extra: str) -> str:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "clusterio.cli",
+                "run",
+                str(tmp_path / "appdir" / "counter_app.py"),
+                "--data",
+                str(tmp_path / "data"),
+                *extra,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            cwd=elsewhere,
+        )
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    assert run("--", "write") == "1"
+    # As if it had died after storing the entry and before applying it.
+    with sqlite3.connect(tmp_path / "data" / "clusterio.db") as db:
+        (index,) = db.execute("SELECT idx FROM log WHERE entry LIKE '%counter_app:bump%'").fetchone()
+        db.execute("UPDATE meta SET value = ? WHERE key = 'applied'", (index - 1,))
+        db.execute("DELETE FROM dicts")
+        db.execute("DELETE FROM requests")
+    assert run() == "1"  # applied again as it started, with the app's code
+
+
+def test_clusterio_run_says_why_a_node_cannot_start(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("def main():\n    pass\n")
+    command = [sys.executable, "-m", "clusterio.cli", "run", str(tmp_path / "app.py"), "--data", str(tmp_path / "d")]
+    with Cluster(data=tmp_path / "d"):  # holds the data
+        done = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert done.returncode != 0
+    assert "clusterio: " in done.stderr and "in use by a running node" in done.stderr
+    assert "Traceback" not in done.stderr

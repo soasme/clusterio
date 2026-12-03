@@ -52,11 +52,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     for option, variable in (("node", "CLUSTERIO_NODE"), ("peers", "CLUSTERIO_PEERS"), ("data", "CLUSTERIO_DATA")):
         if getattr(args, option):
             os.environ[variable] = getattr(args, option)
-    node = cluster.default()
+    # The app first: its transactions must be found before the node applies entries that call them, which a
+    # node restarting after a crash may do as it starts.
+    app = load(args.app) if args.app else None
+    try:
+        node = cluster.default()
+    except (ValueError, RuntimeError, OSError) as e:  # its configuration or its data: say which, without a trace
+        raise SystemExit(f"clusterio: {e}") from None
     print(f"clusterio: node {node.node} of {','.join(sorted(node.peers))}, data in {node.data}", file=sys.stderr)
     try:
-        if args.app:
-            app = load(args.app)
+        if app is not None:
             sys.argv = [args.app, *rest]
             result = app()
             return result if isinstance(result, int) else 0
