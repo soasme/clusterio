@@ -200,12 +200,20 @@ def _jsonable(args: tuple[Any, ...]) -> list[Any]:
 def raise_error(error: tuple[str, str, list[Any]]) -> None:
     """Raise, in the caller, the exception an entry raised when it was applied."""
     module, qualname, args = error
-    cls: Any = importlib.import_module(module)
+    described = RuntimeError(f"{module}.{qualname}{tuple(args)!r}")
+    try:
+        cls: Any = importlib.import_module(module)
+    except ImportError:
+        raise described from None
     for part in qualname.split("."):
         cls = getattr(cls, part, None)
     if not (isinstance(cls, type) and issubclass(cls, (Exception, SystemExit))):
-        raise RuntimeError(f"{module}.{qualname}{tuple(args)!r}")
-    raise cls(*args)
+        raise described
+    try:
+        exception = cls(*args)
+    except Exception:  # its arguments came back as text, or it takes others than its args
+        raise described from None
+    raise exception
 
 
 # Reads.

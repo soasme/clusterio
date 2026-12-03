@@ -168,6 +168,20 @@ def raise_local() -> None:
     raise Local("x")
 
 
+class Picky(Exception):
+    def __init__(self, code: int, *, detail: str):
+        super().__init__(code)
+        self.detail = detail
+
+
+def raise_picky() -> None:
+    raise Picky(3, detail="x")
+
+
+def raise_from_a_module_the_caller_lacks() -> None:
+    raise type("Gone", (Exception,), {"__module__": "no_such_module_here"})("why")
+
+
 def test_errors_reach_the_caller_as_what_they_were(tmp_path: Path) -> None:
     with Cluster(data=tmp_path) as c:
         with pytest.raises(Refused) as e:
@@ -179,6 +193,10 @@ def test_errors_reach_the_caller_as_what_they_were(tmp_path: Path) -> None:
         assert all(isinstance(a, str) for a in v.value.args)  # the arguments, as text
         with pytest.raises(RuntimeError, match="Local"):
             c.transaction(raise_local)()  # its class cannot be found by name
+        with pytest.raises(RuntimeError, match=r"Picky\(3,\)"):
+            c.transaction(raise_picky)()  # its class cannot be made again from its args
+        with pytest.raises(RuntimeError, match="no_such_module_here.Gone"):
+            c.transaction(raise_from_a_module_the_caller_lacks)()
         c.dict("d")["after"] = 1
 
 
