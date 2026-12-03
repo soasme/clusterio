@@ -121,21 +121,64 @@ def term_of(terms: list[int], index: int) -> int:
     return terms[index - 1] if 1 <= index <= len(terms) else -1
 
 
+# A node's log is a snapshot, whose last entry is at ``base_index`` of ``base_term``, then the entries after it:
+# ``terms`` and ``values``, from ``base_index + 1`` on. With no snapshot, both are 0.
+
+
+def term_at(base_index: int, base_term: int, terms: list[int], index: int) -> int:
+    """The term of the entry at ``index``: the snapshot's at its last entry, -1 before it or past the log's end."""
+    if index == base_index:
+        return base_term
+    return terms[index - base_index - 1] if base_index < index <= base_index + len(terms) else -1
+
+
+def same_entries(
+    base_index: int,
+    terms: list[int],
+    values: list[str],
+    base_after: int,
+    terms_after: list[int],
+    values_after: list[str],
+) -> bool:
+    """Whether a log after a step holds every entry the log before held, at every index both keep."""
+    last = base_index + len(terms)
+    return base_after + len(terms_after) >= last and all(
+        terms_after[k - base_after - 1] == terms[k - base_index - 1]
+        and values_after[k - base_after - 1] == values[k - base_index - 1]
+        for k in range(max(base_index, base_after) + 1, last + 1)
+    )
+
+
 def append_entries(
-    term: int, source: str, dest: str, next_index: int, terms: list[int], values: list[str], leader_commit: int
+    term: int,
+    source: str,
+    dest: str,
+    next_index: int,
+    base_index: int,
+    base_term: int,
+    terms: list[int],
+    values: list[str],
+    leader_commit: int,
 ) -> Message:
-    """The append-entries message a leader sends a peer whose next entry is ``next_index``."""
+    """The append-entries message a leader sends a peer whose next entry is ``next_index``.
+
+    If that entry is in the leader's snapshot, the peer needs the snapshot: a ``snapshot`` message, which
+    ``clusterio.replica`` sends as the state it is the snapshot of.
+    """
+    if next_index <= base_index:
+        return {"type": "snapshot", "term": term, "source": source, "dest": dest}
     prev = next_index - 1
+    start = prev - base_index
     return {
         "type": "append_entries",
         "term": term,
         "source": source,
         "dest": dest,
         "prev_log_index": prev,
-        "prev_log_term": max(term_of(terms, prev), 0),
+        "prev_log_term": term_at(base_index, base_term, terms, prev),
         "leader_commit": leader_commit,
-        "entry_terms": terms[prev : prev + BATCH],
-        "entry_values": values[prev : prev + BATCH],
+        "entry_terms": terms[start : start + BATCH],
+        "entry_values": values[start : start + BATCH],
     }
 
 
@@ -152,24 +195,41 @@ def well_formed(
     )
 
 
-def keeps_committed(terms: list[int], commit_index: int, prev_log_index: int, entry_terms: list[int]) -> bool:
-    """An append-entries message agrees with every entry the receiver counted committed.
+def keeps_committed(
+    base_index: int, base_term: int, terms: list[int], commit_index: int, prev_log_index: int, entry_terms: list[int]
+) -> bool:
+    """An append-entries message agrees with every entry the receiver counted committed and still keeps.
 
     No leader sends one that does not: that is Leader Completeness, which
     ``RaftSpec`` checks across a cluster. A node assumes it.
     """
     return all(
-        prev_log_index + k + 1 > commit_index or entry_terms[k] == term_of(terms, prev_log_index + k + 1)
+        not base_index <= prev_log_index + k + 1 <= commit_index  # the snapshot's last entry's term is known too
+        or entry_terms[k] == term_at(base_index, base_term, terms, prev_log_index + k + 1)
         for k in range(len(entry_terms))
     )
 
 
+def snapshot_agrees(
+    base_index: int, base_term: int, terms: list[int], commit_index: int, index: int, term: int
+) -> bool:
+    """A snapshot's last entry agrees with the receiver's, if it counted that entry committed and still keeps it.
+
+    A snapshot holds only committed entries, so Leader Completeness says it does: a node assumes it.
+    """
+    return not base_index <= index <= commit_index or term_at(base_index, base_term, terms, index) == term
+
+
 @spec(
     # What holds of a node in every state, whatever messages it receives.
-    log_shape=Invariant(lambda s: len(s.terms) == len(s.values) and 0 <= s.commit_index <= len(s.terms)),
+    log_shape=Invariant(
+        lambda s: len(s.terms) == len(s.values) and 0 <= s.base_index <= s.commit_index <= s.base_index + len(s.terms)
+    ),
     log_in_term_order=Invariant(
         lambda s: (
-            all(t <= s.term for t in s.terms) and all(s.terms[k] <= s.terms[k + 1] for k in range(len(s.terms) - 1))
+            s.base_term <= s.term
+            and all(s.base_term <= t <= s.term for t in s.terms)
+            and all(s.terms[k] <= s.terms[k + 1] for k in range(len(s.terms) - 1))
         )
     ),
     candidates_vote_for_themselves=Invariant(
@@ -180,7 +240,8 @@ def keeps_committed(terms: list[int], commit_index: int, prev_log_index: int, en
         lambda s: implies(
             s.role == "leader",
             all(
-                0 <= s.match_index[p] < s.next_index[p] <= len(s.terms) + 1 and s.told[p] <= s.commit_index
+                0 <= s.match_index[p] < s.next_index[p] <= s.base_index + len(s.terms) + 1
+                and s.told[p] <= s.commit_index
                 for p in s.peers
             ),
         )
@@ -191,16 +252,24 @@ def keeps_committed(terms: list[int], commit_index: int, prev_log_index: int, en
         lambda s: implies(prime(s.term) == s.term and s.voted_for != NONE, prime(s.voted_for) == s.voted_for)
     ),
     commits_only_grow=ActionInvariant(lambda s: prime(s.commit_index) >= s.commit_index),
+    snapshots_only_grow=ActionInvariant(lambda s: prime(s.base_index) >= s.base_index),
+    committed_entries_never_change=ActionInvariant(
+        lambda s: all(
+            term_at(prime(s.base_index), prime(s.base_term), prime(s.terms), k)
+            == term_at(s.base_index, s.base_term, s.terms, k)
+            for k in range(max(s.base_index, prime(s.base_index)) + 1, s.commit_index + 1)
+        )
+    ),
     leaders_only_append=ActionInvariant(
         lambda s: implies(
             s.role == "leader" and prime(s.role) == "leader" and prime(s.term) == s.term,
-            prime(s.terms)[: len(s.terms)] == s.terms and prime(s.values)[: len(s.values)] == s.values,
+            same_entries(s.base_index, s.terms, s.values, prime(s.base_index), prime(s.terms), prime(s.values)),
         )
     ),
     leaders_commit_by_count_only_their_own_term=ActionInvariant(
         lambda s: implies(
             s.role == "leader" and prime(s.role) == "leader" and prime(s.commit_index) > s.commit_index,
-            prime(s.terms)[prime(s.commit_index) - 1] == s.term,
+            term_at(prime(s.base_index), prime(s.base_term), prime(s.terms), prime(s.commit_index)) == s.term,
         )
     ),
 )
@@ -208,12 +277,12 @@ def keeps_committed(terms: list[int], commit_index: int, prev_log_index: int, en
 class Node:
     """One Raft server, as clusterio runs it.
 
-    The fields are its state: ``term``, ``voted_for`` and the log
-    (``terms`` and ``values``, entry by entry) are what it stores. Each
-    public method is an action: it changes the state and returns the
-    messages to send. The clauses above are checked by Tanny, over every
-    message a model's domains give, against these bodies
-    (``tests/specs/node_models.py``).
+    The fields are its state: ``term``, ``voted_for`` and the log (the
+    snapshot's last entry, ``base_index`` and ``base_term``, then ``terms``
+    and ``values``, entry by entry) are what it stores. Each public method
+    is an action: it changes the state and returns the messages to send.
+    The clauses above are checked by Tanny, over every message a model's
+    domains give, against these bodies (``tests/specs/node_models.py``).
 
     An action cannot call another (soasme/tanny#3), so becoming leader is
     written out where a node becomes one.
@@ -223,6 +292,8 @@ class Node:
     peers: Constant[tuple[str, ...]]
     term: State[int] = 0
     voted_for: State[str] = NONE
+    base_index: State[int] = 0
+    base_term: State[int] = 0
     terms: State[list[int]] = field(default_factory=list)
     values: State[list[str]] = field(default_factory=list)
     commit_index: State[int] = 0
@@ -252,16 +323,17 @@ class Node:
             self.leader = self.id
             self.terms.append(self.term)
             self.values.append(NOOP)
-            self.commit_index = len(self.terms)
+            self.commit_index = self.base_index + len(self.terms)
             return []
+        last = self.base_index + len(self.terms)
         return [
             {
                 "type": "request_vote",
                 "term": self.term,
                 "source": self.id,
                 "dest": p,
-                "last_log_term": max(term_of(self.terms, len(self.terms)), 0),
-                "last_log_index": len(self.terms),
+                "last_log_term": term_at(self.base_index, self.base_term, self.terms, last),
+                "last_log_index": last,
             }
             for p in self.peers
         ]
@@ -277,14 +349,27 @@ class Node:
         for v in values:
             self.terms.append(self.term)
             self.values.append(v)
-        agreed = agreed_index([len(self.terms)] + [self.match_index[p] for p in self.peers])
-        self.commit_index = new_commit_index(agreed, term_of(self.terms, agreed), self.term, self.commit_index)
+        last = self.base_index + len(self.terms)
+        agreed = agreed_index([last] + [self.match_index[p] for p in self.peers])
+        self.commit_index = new_commit_index(
+            agreed, term_at(self.base_index, self.base_term, self.terms, agreed), self.term, self.commit_index
+        )
         ready = [p for p in self.peers if p not in self.waiting]
         self.waiting = self.waiting | frozenset(ready)
         for p in ready:
             self.told[p] = self.commit_index
         return [
-            append_entries(self.term, self.id, p, self.next_index[p], self.terms, self.values, self.commit_index)
+            append_entries(
+                self.term,
+                self.id,
+                p,
+                self.next_index[p],
+                self.base_index,
+                self.base_term,
+                self.terms,
+                self.values,
+                self.commit_index,
+            )
             for p in ready
         ]
 
@@ -293,7 +378,17 @@ class Node:
         self.waiting = frozenset(self.peers)
         self.told = {p: self.commit_index for p in self.peers}
         return [
-            append_entries(self.term, self.id, p, self.next_index[p], self.terms, self.values, self.commit_index)
+            append_entries(
+                self.term,
+                self.id,
+                p,
+                self.next_index[p],
+                self.base_index,
+                self.base_term,
+                self.terms,
+                self.values,
+                self.commit_index,
+            )
             for p in self.peers
         ]
 
@@ -303,6 +398,25 @@ class Node:
         """Stop leading: a leader that has not heard from a majority for an election timeout."""
         self.role = "follower"
         self.leader = NONE
+
+    def compact(
+        self, index: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, index: s.base_index <= index <= s.commit_index),
+        Action(
+            lambda s, index: (
+                prime(s.base_index) == index
+                and prime(s.base_index) + len(prime(s.terms)) == s.base_index + len(s.terms)
+                and prime(s.base_term) == term_at(s.base_index, s.base_term, s.terms, index)
+            )
+        ),
+    ]:
+        """Drop the entries up to ``index``, which the state machine has applied: the store holds their snapshot."""
+        self.base_term = term_at(self.base_index, self.base_term, self.terms, index)
+        self.terms = self.terms[index - self.base_index :]
+        self.values = self.values[index - self.base_index :]
+        self.base_index = index
 
     def receive_request_vote(
         self, term: int, source: str, last_log_term: int, last_log_index: int
@@ -317,8 +431,9 @@ class Node:
             self.role = "follower"
             self.voted_for = NONE
             self.leader = NONE
+        last = self.base_index + len(self.terms)
         log_ok = log_up_to_date(
-            last_log_term, last_log_index, max(term_of(self.terms, len(self.terms)), 0), len(self.terms)
+            last_log_term, last_log_index, term_at(self.base_index, self.base_term, self.terms, last), last
         )
         granted = grant_vote(term, self.term, log_ok, self.voted_for in (NONE, source))
         if granted:
@@ -343,12 +458,22 @@ class Node:
         self.leader = self.id
         self.terms.append(self.term)
         self.values.append(NOOP)
-        self.next_index = {p: len(self.terms) for p in self.peers}
+        self.next_index = {p: self.base_index + len(self.terms) for p in self.peers}
         self.match_index = {p: 0 for p in self.peers}
         self.waiting = frozenset(self.peers)
         self.told = {p: self.commit_index for p in self.peers}
         return [
-            append_entries(self.term, self.id, p, self.next_index[p], self.terms, self.values, self.commit_index)
+            append_entries(
+                self.term,
+                self.id,
+                p,
+                self.next_index[p],
+                self.base_index,
+                self.base_term,
+                self.terms,
+                self.values,
+                self.commit_index,
+            )
             for p in self.peers
         ]
 
@@ -368,7 +493,7 @@ class Node:
                 source in s.peers
                 and leader_commit >= 0
                 and well_formed(term, prev_log_index, prev_log_term, entry_terms, entry_values)
-                and keeps_committed(s.terms, s.commit_index, prev_log_index, entry_terms)
+                and keeps_committed(s.base_index, s.base_term, s.terms, s.commit_index, prev_log_index, entry_terms)
             )
         ),
         # Figure 2: reply false if term < currentTerm, and change nothing.
@@ -399,8 +524,15 @@ class Node:
             return []  # another leader of my term: Election Safety says there is none
         self.role = "follower"
         self.leader = source
-        if not append_log_ok(prev_log_index, prev_log_term, term_of(self.terms, prev_log_index)):
-            hint = reject_hint(self.terms, prev_log_index)
+        last_new = prev_log_index + len(entry_terms)
+        start = 0
+        if prev_log_index < self.base_index:
+            # The entries up to the snapshot's last are committed here, so they match the leader's: skip them.
+            start = min(self.base_index - prev_log_index, len(entry_terms))
+        elif not append_log_ok(
+            prev_log_index, prev_log_term, term_at(self.base_index, self.base_term, self.terms, prev_log_index)
+        ):
+            hint = self.base_index + reject_hint(self.terms, prev_log_index - self.base_index)
             return [
                 {
                     "type": "appended",
@@ -411,16 +543,13 @@ class Node:
                     "match_index": hint,  # on a rejection: where this node may match
                 }
             ]
-        for k in range(len(entry_terms)):
+        for k in range(start, len(entry_terms)):
             at = prev_log_index + k
-            if must_write(len(self.terms), at, term_of(self.terms, at + 1), entry_terms[k]):
-                while len(self.terms) > at:
-                    self.terms.pop()
-                    self.values.pop()
-                self.terms.extend(entry_terms[k:])
-                self.values.extend(entry_values[k:])
+            last = self.base_index + len(self.terms)
+            if must_write(last, at, term_at(self.base_index, self.base_term, self.terms, at + 1), entry_terms[k]):
+                self.terms = self.terms[: at - self.base_index] + entry_terms[k:]
+                self.values = self.values[: at - self.base_index] + entry_values[k:]
                 break
-        last_new = prev_log_index + len(entry_terms)
         self.commit_index = follower_commit_index(self.commit_index, leader_commit, last_new)
         return [
             {
@@ -433,11 +562,75 @@ class Node:
             }
         ]
 
+    def receive_snapshot(
+        self, term: int, source: str, last_index: int, last_term: int
+    ) -> Annotated[
+        list[Message],
+        Requires(
+            lambda s, term, source, last_index, last_term: (
+                source in s.peers
+                and 1 <= last_term <= term
+                and last_index >= 1
+                and snapshot_agrees(s.base_index, s.base_term, s.terms, s.commit_index, last_index, last_term)
+            )
+        ),
+        Action(
+            lambda s, term, source, last_index, last_term: implies(
+                term < s.term, prime(s.terms) == s.terms and prime(s.base_index) == s.base_index
+            )
+        ),
+    ]:
+        """Take a leader's snapshot of the state machine up to ``last_index``, all of it now received (Figure 13)."""
+        if term > self.term:
+            self.term = term
+            self.role = "follower"
+            self.voted_for = NONE
+            self.leader = NONE
+        if term < self.term:
+            return [
+                {
+                    "type": "appended",
+                    "term": self.term,
+                    "source": self.id,
+                    "dest": source,
+                    "success": False,
+                    "match_index": 0,
+                }
+            ]
+        if self.role == "leader":
+            return []  # another leader of my term: Election Safety says there is none
+        self.role = "follower"
+        self.leader = source
+        if last_index > self.commit_index:  # else what it holds this node has applied already
+            if term_at(self.base_index, self.base_term, self.terms, last_index) == last_term:
+                self.terms = self.terms[last_index - self.base_index :]  # keep the entries after it
+                self.values = self.values[last_index - self.base_index :]
+            else:
+                self.terms = []
+                self.values = []
+            self.base_index = last_index
+            self.base_term = last_term
+            self.commit_index = last_index
+        return [
+            {
+                "type": "appended",
+                "term": self.term,
+                "source": self.id,
+                "dest": source,
+                "success": True,
+                "match_index": last_index,
+            }
+        ]
+
     def receive_appended(
         self, term: int, source: str, success: bool, match_index: int
     ) -> Annotated[
         list[Message],
-        Requires(lambda s, term, source, success, match_index: source in s.peers and 0 <= match_index <= len(s.terms)),
+        Requires(
+            lambda s, term, source, success, match_index: (
+                source in s.peers and 0 <= match_index <= s.base_index + len(s.terms)
+            )
+        ),
         Action(),
     ]:
         if term > self.term:
@@ -448,12 +641,15 @@ class Node:
         if term != self.term or self.role != "leader":
             return []
         self.waiting = self.waiting - {source}
+        last = self.base_index + len(self.terms)
         if success and match_index > self.match_index[source]:
             self.next_index[source] = match_index + 1
             self.match_index[source] = match_index
             committed = self.commit_index
-            agreed = agreed_index([len(self.terms)] + [self.match_index[p] for p in self.peers])
-            self.commit_index = new_commit_index(agreed, term_of(self.terms, agreed), self.term, self.commit_index)
+            agreed = agreed_index([last] + [self.match_index[p] for p in self.peers])
+            self.commit_index = new_commit_index(
+                agreed, term_at(self.base_index, self.base_term, self.terms, agreed), self.term, self.commit_index
+            )
             if self.commit_index > committed:  # tell the followers now, not at the next heartbeat
                 ready = [p for p in self.peers if p not in self.waiting]
                 self.waiting = self.waiting | frozenset(ready)
@@ -461,7 +657,15 @@ class Node:
                     self.told[p] = self.commit_index
                 return [
                     append_entries(
-                        self.term, self.id, p, self.next_index[p], self.terms, self.values, self.commit_index
+                        self.term,
+                        self.id,
+                        p,
+                        self.next_index[p],
+                        self.base_index,
+                        self.base_term,
+                        self.terms,
+                        self.values,
+                        self.commit_index,
                     )
                     for p in ready
                 ]
@@ -470,12 +674,20 @@ class Node:
                 self.next_index[source], self.match_index[source], match_index
             )
         # Send again if it rejected, lags, or missed a commit while its answer was on the way.
-        if not success or self.next_index[source] <= len(self.terms) or self.told[source] < self.commit_index:
+        if not success or self.next_index[source] <= last or self.told[source] < self.commit_index:
             self.waiting = self.waiting | {source}
             self.told[source] = self.commit_index
             return [
                 append_entries(
-                    self.term, self.id, source, self.next_index[source], self.terms, self.values, self.commit_index
+                    self.term,
+                    self.id,
+                    source,
+                    self.next_index[source],
+                    self.base_index,
+                    self.base_term,
+                    self.terms,
+                    self.values,
+                    self.commit_index,
                 )
             ]
         return []
@@ -494,6 +706,11 @@ class Node:
 #     (VOTE,           term, source, dest, granted)
 #     (APPEND_ENTRIES, term, source, dest, prev_log_index, prev_log_term, leader_commit, *entry)
 #     (APPENDED,       term, source, dest, success, match_index)
+#     (SNAPSHOT,       term, source, dest, last_index, last_term, *entries)
+#
+# A snapshot carries the entries it is the state of, up to ``last_index``,
+# flattened: the model keeps whole logs, so that the properties can speak of
+# every entry, and a snapshot replaces a prefix of the receiver's log.
 #
 # A sent message stays in ``network`` and may be received any number of
 # times, or never: the network may lose, repeat, delay and reorder.
@@ -503,6 +720,7 @@ REQUEST_VOTE = 1
 VOTE = 2
 APPEND_ENTRIES = 3
 APPENDED = 4
+SNAPSHOT = 5
 
 ModelLog = tuple[tuple[int, ...], ...]
 Packet = tuple[int, ...]
@@ -523,6 +741,14 @@ def model_term_at(log: ModelLog, index: int) -> int:
 
 def is_prefix(prefix: ModelLog, log: ModelLog) -> bool:
     return len(prefix) <= len(log) and log[: len(prefix)] == prefix
+
+
+def flat(log: ModelLog) -> tuple[int, ...]:
+    return tuple(x for entry in log for x in entry)
+
+
+def snapshot_entries(m: Packet) -> ModelLog:
+    return tuple((m[6 + 2 * k], m[7 + 2 * k]) for k in range(m[4]))
 
 
 def send(network: tuple[Packet, ...], new: list[Packet]) -> tuple[Packet, ...]:
@@ -729,6 +955,36 @@ class RaftSpec(Protocol):
         ),
     ]: ...
 
+    def send_snapshot(
+        self, i: int, j: int
+    ) -> Annotated[
+        None,
+        Requires(
+            lambda s, i, j: (
+                i in servers(s.n) and j in servers(s.n) and i != j and s.role[i] == "leader" and s.commit_index[i] >= 1
+            )
+        ),
+        Action(
+            lambda s, i, j: (
+                prime(s.network)
+                == send(
+                    s.network,
+                    [
+                        (
+                            SNAPSHOT,
+                            s.current_term[i],
+                            i,
+                            j,
+                            s.commit_index[i],
+                            model_term_at(s.log[i], s.commit_index[i]),
+                            *flat(s.log[i][: s.commit_index[i]]),
+                        )
+                    ],
+                )
+            )
+        ),
+    ]: ...
+
     # Receiving the message at position k of the network, at its destination m[3].
     # A message with a newer term first makes its receiver adopt the term and follow.
 
@@ -896,6 +1152,54 @@ class RaftSpec(Protocol):
         ),
     ]: ...
 
+    def receive_snapshot(
+        self, k: int
+    ) -> Annotated[
+        None,
+        Requires(
+            lambda s, k: (
+                k < len(s.network)
+                and s.network[k][0] == SNAPSHOT
+                and not (s.role[s.network[k][3]] == "leader" and s.network[k][1] == s.current_term[s.network[k][3]])
+            )
+        ),
+        Action(
+            lambda s, k: (
+                prime(s.current_term) == {**s.current_term, s.network[k][3]: s.term_on(s.network[k])}
+                and prime(s.voted_for) == {**s.voted_for, s.network[k][3]: s.vote_on(s.network[k])}
+                and prime(s.role)
+                == {
+                    **s.role,
+                    s.network[k][3]: (
+                        "follower" if s.network[k][1] >= s.current_term[s.network[k][3]] else s.role[s.network[k][3]]
+                    ),
+                }
+                and prime(s.log) == {**s.log, s.network[k][3]: s.log_after_snapshot(s.network[k])}
+                and prime(s.commit_index) == {**s.commit_index, s.network[k][3]: s.commit_after_snapshot(s.network[k])}
+                and prime(s.committed)
+                == s.committed
+                | {
+                    (c, *s.log_after_snapshot(s.network[k])[c - 1], s.network[k][1])
+                    for c in range(s.commit_index[s.network[k][3]] + 1, s.commit_after_snapshot(s.network[k]) + 1)
+                }
+                and prime(s.network)
+                == send(
+                    s.network,
+                    [
+                        (
+                            APPENDED,
+                            s.term_on(s.network[k]),
+                            s.network[k][3],
+                            s.network[k][2],
+                            1 if s.network[k][1] >= s.current_term[s.network[k][3]] else 0,
+                            s.network[k][4] if s.network[k][1] >= s.current_term[s.network[k][3]] else 0,
+                        )
+                    ],
+                )
+            )
+        ),
+    ]: ...
+
     # What a server makes of a message, as functions of the message.
 
     def term_on(self, m: Packet) -> Pure[int]:
@@ -928,6 +1232,21 @@ class RaftSpec(Protocol):
         if not self.accepts(m):
             return self.commit_index[m[3]]
         return follower_commit_index(self.commit_index[m[3]], m[6], m[4] + (len(m) - 7) // 2)
+
+    def snapshot_taken(self, m: Packet) -> Pure[bool]:
+        """Whether the receiver takes a snapshot: from a leader of its term or later, and past what it committed."""
+        return m[1] >= self.current_term[m[3]] and m[4] > self.commit_index[m[3]]
+
+    def log_after_snapshot(self, m: Packet) -> Pure[ModelLog]:
+        """The snapshot's entries, then the receiver's after them if it holds the snapshot's last (Figure 13)."""
+        log = self.log[m[3]]
+        if not self.snapshot_taken(m):
+            return log
+        keep = log[m[4] :] if model_term_at(log, m[4]) == m[5] else ()
+        return (*snapshot_entries(m), *keep)
+
+    def commit_after_snapshot(self, m: Packet) -> Pure[int]:
+        return m[4] if self.snapshot_taken(m) else self.commit_index[m[3]]
 
     def leader_commit(self, i: int) -> Pure[int]:
         acks = [len(self.log[i]) if j == i else self.match_index[i][j] for j in servers(self.n)]

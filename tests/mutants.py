@@ -50,10 +50,40 @@ MUTANTS = {
     ),
     # In the node's bodies.
     "forget the vote it gave": ("            self.voted_for = source\n", "            pass\n"),
-    "truncate the terms but not the values": ("                    self.values.pop()\n", ""),
+    "truncate the terms but not the values": (
+        "self.values = self.values[: at - self.base_index] + entry_values[k:]",
+        "self.values = self.values + entry_values[k:]",
+    ),
     "follow a leader of an older term": (
-        "        if term < self.term:\n            return [",
-        "        if term < self.term - 1:\n            return [",
+        '        if term < self.term:\n            return [\n                {\n                    "type": "appended",\n'
+        '                    "term": self.term,\n                    "source": self.id,\n'
+        '                    "dest": source,\n                    "success": False,\n'
+        '                    "match_index": 0,\n                }\n            ]\n        if self.role == "leader":\n'
+        "            return []  # another leader of my term: Election Safety says there is none\n"
+        '        self.role = "follower"\n        self.leader = source\n        last_new',
+        '        if term < self.term - 1:\n            return [\n                {\n                    "type": "appended",\n'
+        '                    "term": self.term,\n                    "source": self.id,\n'
+        '                    "dest": source,\n                    "success": False,\n'
+        '                    "match_index": 0,\n                }\n            ]\n        if self.role == "leader":\n'
+        "            return []  # another leader of my term: Election Safety says there is none\n"
+        '        self.role = "follower"\n        self.leader = source\n        last_new',
+    ),
+    # Compaction and snapshots.
+    "compaction forgets the base term": (
+        "        self.base_term = term_at(self.base_index, self.base_term, self.terms, index)\n",
+        "",
+    ),
+    "skip entries past the snapshot": (
+        "start = min(self.base_index - prev_log_index, len(entry_terms))",
+        "start = len(entry_terms)",
+    ),
+    "a snapshot keeps a conflicting log": (
+        "            if term_at(self.base_index, self.base_term, self.terms, last_index) == last_term:",
+        "            if True:",
+    ),
+    "a snapshot is not counted committed": (
+        "            self.base_term = last_term\n            self.commit_index = last_index\n",
+        "            self.base_term = last_term\n",
     ),
 }
 

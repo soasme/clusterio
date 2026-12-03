@@ -1,0 +1,213 @@
+"""Log compaction and snapshots, on real nodes.
+
+A node drops the entries it has applied once there are enough of them: the
+store holds their effects. A peer that needs one of them gets the store
+instead, as a snapshot sent in chunks. ``test_raft.py`` checks the same under
+loss, repetition, reordering and crashes, against Raft's safety properties.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from test_cluster import Nodes, eventually
+
+from clusterio import Cluster, replica
+
+
+@pytest.fixture
+def compacting(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(replica, "COMPACT_AFTER", 50)
+    monkeypatch.setattr(replica, "COMPACT_KEEP", 5)
+    monkeypatch.setattr(replica, "CHUNK", 4096)
+
+
+def leftovers(data: Path) -> list[str]:
+    return sorted(p.name for p in data.iterdir() if p.name.startswith(("snapshot-", "incoming-")))
+
+
+def test_a_node_back_after_compaction_catches_up_by_snapshot(tmp_path: Path, compacting: None) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.nodes[nodes.leader()]
+        behind = next(n for n in nodes.nodes if n != leader.node)
+        nodes.stop(behind)
+        d, items = leader.dict("d"), leader.list("items")
+        for k in range(300):
+            d[str(k)] = k
+        items.extend(range(100))
+        with leader.open("big", "wb") as f:
+            f.write(bytes(range(256)) * 800)  # 200 KB: a snapshot of many chunks
+        eventually(lambda: leader.status()["snapshot_index"] > 50)
+        assert leader.status()["log_length"] - leader.status()["snapshot_index"] < 60
+
+        back = nodes.start(behind)
+        eventually(lambda: back.status()["applied"] >= leader.status()["commit_index"], timeout=30)
+        assert back.status()["snapshot_index"] > 0  # it came by a snapshot, not by the entries
+        assert dict(back.dict("d")) == {str(k): k for k in range(300)}
+        assert list(back.list("items")) == list(range(100))
+        with back.open("big", "rb") as f:
+            assert f.read() == bytes(range(256)) * 800
+        back.dict("d")["after"] = True  # and it takes part in what follows
+        eventually(lambda: all(n.dict("d").get("after") for n in nodes.nodes.values()))
+        eventually(lambda: all(leftovers(tmp_path / name) == [] for name in nodes.nodes))
+    finally:
+        nodes.close()
+
+
+def test_a_node_restarted_after_compaction_resumes_from_its_snapshot(tmp_path: Path, compacting: None) -> None:
+    with Cluster(data=tmp_path) as c:
+        for k in range(200):
+            c.dict("d")[str(k)] = k
+        eventually(lambda: c.status()["snapshot_index"] > 100)
+        before = c.status()
+    with Cluster(data=tmp_path) as c:
+        assert dict(c.dict("d")) == {str(k): k for k in range(200)}
+        assert c.status()["snapshot_index"] == before["snapshot_index"]
+        c.dict("d")["more"] = 1
+        assert c.status()["applied"] > before["applied"]
+
+
+def test_a_snapshot_wakes_whoever_waits_on_the_data_it_brings(
+    tmp_path: Path, compacting: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No entry is applied on the node that takes it, yet its state changed: wait_for must see that."""
+    import time
+
+    make = replica.Replica.make_snapshot
+
+    def slowly(self: replica.Replica) -> replica.Snapshot:
+        time.sleep(0.5)  # so the node below is waiting before the snapshot arrives
+        return make(self)
+
+    monkeypatch.setattr(replica.Replica, "make_snapshot", slowly)
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.nodes[nodes.leader()]
+        behind = next(n for n in nodes.nodes if n != leader.node)
+        nodes.stop(behind)
+        for k in range(100):
+            leader.dict("d")[str(k)] = k
+        eventually(lambda: leader.status()["snapshot_index"] > 50)
+        back = nodes.start(behind)
+        assert "99" not in back.dict("d")
+        assert back.wait_for(lambda: "99" in back.dict("d"), timeout=10)
+    finally:
+        nodes.close()
+
+
+# The snapshot protocol, message by message, between two replicas.
+
+
+def entry(k: int) -> str:
+    from clusterio.store import dumps
+
+    return dumps({"id": f"r{k}", "now": float(k), "op": ["dict_set", "d", str(k), k]})
+
+
+def compacted_leader_and_empty_follower(monkeypatch: pytest.MonkeyPatch) -> tuple[replica.Replica, replica.Replica]:
+    """``a`` has applied 20 entries and keeps only the last; ``b`` has nothing. ``a`` is elected."""
+    from clusterio.store import Store
+
+    monkeypatch.setattr(replica, "CHUNK", 1024)
+    sa, sb = Store(":memory:"), Store(":memory:")
+    sa.save_vote(1, None)
+    sa.write_log(1, [(1, entry(k)) for k in range(1, 21)])
+    sa.apply(1, [entry(k) for k in range(1, 21)])
+    sa.compact(19, 1)
+    a, b = replica.Replica("a", ["a", "b"], sa), replica.Replica("b", ["a", "b"], sb)
+    assert (a.base_index, a.applied, a.commit_index) == (19, 20, 20)
+    [request] = a.timeout()
+    [vote] = b.receive(request)
+    out = a.receive(vote)  # a leads: append-entries after its last entry, which b rejects
+    out = a.receive(b.receive(out[0])[0])
+    assert out == [] and a.wanted == {"b"}  # its next entry is in the snapshot: one must be made
+    return a, b
+
+
+def chunks_of(a: replica.Replica) -> list[dict]:
+    out = a.snapshot_made(a.make_snapshot())
+    assert [m["type"] for m in out] == ["snapshot_chunk"]
+    return out
+
+
+def deliver(a: replica.Replica, b: replica.Replica, out: list[dict]) -> list[dict]:
+    """Deliver until quiet; returns what b sent last."""
+    last: list[dict] = []
+    while out:
+        last = out
+        out = [r for m in out for r in (a if m["dest"] == "a" else b).receive(m)]
+    return last
+
+
+def test_a_snapshot_goes_in_acknowledged_chunks_and_brings_the_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clusterio.store import dict_items
+
+    a, b = compacted_leader_and_empty_follower(monkeypatch)
+    out, chunks = chunks_of(a), 0
+    while out and out[0]["type"] == "snapshot_chunk":
+        chunks += 1
+        [answer] = b.receive(out[0])
+        out = a.receive(answer)
+    assert chunks > 3
+    assert (b.base_index, b.applied, b.commit_index) == (20, 20, 20)
+    assert dict_items(b.store.conn, "d") == dict_items(a.store.conn, "d")
+    assert b.store.meta("now") == a.store.meta("now") == 20.0  # the clock, so leases lapse alike
+    requests = "SELECT * FROM requests ORDER BY id"  # and the request ids, so a retried write is applied once
+    assert b.store.conn.execute(requests).fetchall() == a.store.conn.execute(requests).fetchall() != []
+    deliver(a, b, out)
+    assert a.node.match_index["b"] == a.last_index and b.last_index == a.last_index
+    assert a.outgoing == {} and a.snapshot is None and b.incoming is None
+
+
+def test_a_lost_or_repeated_chunk_is_sent_again_from_where_the_follower_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = compacted_leader_and_empty_follower(monkeypatch)
+    [first] = chunks_of(a)
+    [ack] = b.receive(first)
+    [second] = a.receive(ack)
+    [ack2] = b.receive(second)
+    assert ack2["received"] == second["offset"] + 1024
+    [again] = b.receive(first)  # a repeat of the first, after the second: b says where it is
+    assert again["received"] == ack2["received"]
+    [third] = a.receive(ack2)
+    lost = third  # never arrives
+    a.now += replica.RESEND  # no answer for long enough: a sends it again
+    [resent] = a.heartbeat()
+    assert resent == {**lost}
+    assert b.receive(resent)[0]["received"] == lost["offset"] + 1024
+
+
+def test_a_follower_restarted_mid_transfer_gets_the_snapshot_from_its_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = compacted_leader_and_empty_follower(monkeypatch)
+    [first] = chunks_of(a)
+    [second] = a.receive(b.receive(first)[0])
+    b.close()
+    b = replica.Replica("b", ["a", "b"], b.store)  # its partial file is gone with it
+    [ack] = b.receive(second)
+    assert ack["received"] == 0
+    out = a.receive(ack)
+    assert out[0]["offset"] == 0
+    deliver(a, b, out)
+    assert b.base_index == 20 and b.applied == 20
+
+
+def test_a_chunk_from_a_deposed_leader_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = compacted_leader_and_empty_follower(monkeypatch)
+    [first] = chunks_of(a)
+    b.timeout()  # b moves to a later term
+    assert b.receive(first) == [] and b.incoming is None
+
+
+def test_a_snapshot_that_is_not_one_is_refused_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import base64
+
+    a, b = compacted_leader_and_empty_follower(monkeypatch)
+    [first] = chunks_of(a)
+    junk = b"not a database" * 10
+    out = b.receive({**first, "offset": 0, "size": len(junk), "data": base64.b64encode(junk).decode()})
+    assert out == [] and "refused a snapshot" in caplog.text
+    assert (b.base_index, b.applied, b.commit_index) == (0, 0, 0) and b.incoming is None
+    assert [f for f in __import__("os").listdir(b.directory) if f.startswith("incoming-")] == []

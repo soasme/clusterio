@@ -22,7 +22,7 @@ from . import store
 from .coordination import Barrier, Event, Lock, Queue, Semaphore, Set
 from .data import Dict, File, List, Transaction, open_file
 from .net import Transport
-from .replica import Replica
+from .replica import Replica, Snapshot
 from .store import Store, dumps
 
 if TYPE_CHECKING:
@@ -99,6 +99,7 @@ class Cluster:
         self._readers: builtins.list[sqlite3.Connection] = []
         self._halted = False  # stopped applying the log: it still stores and votes
         self._failed = False  # stopped taking part in Raft at all, after a failed step
+        self._snapshotting = False  # a snapshot is being made, on a thread of its own
         self._closed = False
         self._watchers: builtins.set[Callable[[], None]] = builtins.set()  # called after each apply, and on close
         self._writes: builtins.set[concurrent.futures.Future[Any]] = builtins.set()  # writes waiting, failed on close
@@ -192,7 +193,9 @@ class Cluster:
 
         ``role`` is ``leader``, ``candidate`` or ``follower``; ``commit_index``
         is how many entries this node knows committed, and ``applied`` how
-        many it has applied. On a leader, ``heard`` gives the seconds since
+        many it has applied; ``log_length`` is the index of its last entry,
+        and ``snapshot_index`` that of the last one compacted into its
+        snapshot, which the log no longer holds. On a leader, ``heard`` gives the seconds since
         each peer last answered. ``halted`` is True once the node has
         stopped applying the log (it still stores and votes), and ``failed``
         once it has stopped altogether; each after an error it logged.
@@ -211,7 +214,8 @@ class Cluster:
                 "leader": r.leader,
                 "commit_index": r.commit_index,
                 "applied": r.applied,
-                "log_length": len(r.node.terms),
+                "log_length": r.last_index,
+                "snapshot_index": r.base_index,
                 "heard": {p: round(now - t, 3) for p, t in sorted(r.heard.items())} if r.role == "leader" else {},
                 "halted": self._halted,
                 "failed": self._failed,
@@ -363,6 +367,7 @@ class Cluster:
                 self._loop.run_until_complete(self.transport.stop())
             self._loop.run_until_complete(self._loop.shutdown_asyncgens())
             self._loop.close()
+            self.raft.close()
             self.store.close()
             self._lock.close()
 
@@ -404,8 +409,10 @@ class Cluster:
             if type(entry) is str and message.get("source") in self.peers and store.parse_entry(entry) is not None:
                 self._send(self.raft.propose([entry]) or [])
         else:
-            leader = self.raft.leader
+            leader, applied = self.raft.leader, self.raft.applied
             self._send(self.raft.receive(message))
+            if self.raft.applied != applied:  # a snapshot replaced the state: wake whoever waits on it
+                self._wake()
             if self.raft.leader is not None and self.raft.leader != leader:
                 # A new leader: send it the writes that had nowhere to go.
                 for rid, (entry, future, _, _) in list(self._pending.items()):
@@ -438,6 +445,30 @@ class Cluster:
         if self.transport:
             for m in messages:
                 self.transport.send(m)
+        if self.raft.wanted and not self._snapshotting:
+            self._make_snapshot()
+
+    def _make_snapshot(self) -> None:
+        """Copy the store for the peers that need a snapshot, on a thread: a large store takes a while."""
+        self._snapshotting = True
+        raft = self.raft
+
+        def make() -> None:
+            try:
+                made: Snapshot | None = raft.make_snapshot()
+            except Exception:
+                log.exception("node %s could not make a snapshot", self.node)
+                made = None
+
+            def done() -> None:
+                self._snapshotting = False
+                if made is not None and not self._failed:
+                    self._send(raft.snapshot_made(made))
+
+            with contextlib.suppress(RuntimeError):  # the loop closed: the node is gone
+                self._loop.call_soon_threadsafe(done)
+
+        threading.Thread(target=make, name=f"clusterio-snapshot-{self.node}", daemon=True).start()
 
     def _apply(self) -> None:
         entries = self.raft.committed()
@@ -450,6 +481,7 @@ class Cluster:
             self._halted = True
             return
         self.raft.applied += len(entries)
+        self.raft.compact()
         for result in results:
             pending = self._pending.pop(result.id, None) if result.id else None
             if pending:

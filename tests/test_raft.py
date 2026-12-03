@@ -10,6 +10,7 @@ it heals the network and checks that the cluster commits again.
 from __future__ import annotations
 
 import random
+from typing import Any
 
 import pytest
 from clauses import Clauses, snapshot
@@ -17,7 +18,7 @@ from clauses import Clauses, snapshot
 from clusterio import raft
 from clusterio.cluster import TICK
 from clusterio.replica import ELECTION, Replica
-from clusterio.store import Store, dict_keys, dumps
+from clusterio.store import Store, dumps
 
 NODE = Clauses(raft.Node)  # the clauses declared on the node, checked on running ones
 
@@ -33,7 +34,7 @@ class Sim:
         self.network: list[dict] = []
         self.now = 0.0
         self.leaders: dict[int, str] = {}
-        self.leader_logs: dict[str, tuple[int, tuple[tuple[int, str], ...]] | None] = {}
+        self.leader_logs: dict[str, tuple[int, int, list[int], list[str]] | None] = {}
         self.committed: dict[int, tuple[tuple[int, str], int]] = {}  # index: (entry, term it was seen committed in)
         self.seen_commit: dict[str, int] = {}
         self.before: dict[str, raft.Node | None] = dict.fromkeys(self.names)  # each node's state before the step
@@ -68,6 +69,7 @@ class Sim:
             self.nodes[x] = Replica(x, self.names, self.stores[x], random.Random(self.rng.random()))
             self.before[x] = None  # a restart is not a step of the node
             self.send(self.nodes[x].start(self.now))
+        self.make_snapshots()
         self.check()
 
     def apply(self, node: Replica) -> None:
@@ -75,49 +77,77 @@ class Sim:
         if entries:
             self.stores[node.id].apply(node.applied + 1, entries)
             node.applied += len(entries)
+            node.compact()
+
+    def make_snapshots(self) -> None:
+        """What a node's thread does: make a snapshot for the peers that want one, here at once."""
+        for node in self.nodes.values():
+            if node.wanted:
+                self.send(node.snapshot_made(node.make_snapshot()))
 
     def check(self) -> None:
-        """The clauses of raft.Node and the five safety properties of the Raft paper's Figure 3, on the nodes' real state."""
+        """The clauses of raft.Node and the five safety properties of the Raft paper's Figure 3, on the nodes' real state.
+
+        A node's log starts after its snapshot, at ``base_index + 1``: the properties speak of the entries each keeps.
+        """
         nodes = list(self.nodes.values())
-        logs = {n.id: n.log for n in nodes}
+
+        def entry(n: Replica, k: int) -> tuple[int, str]:
+            return n.log[k - n.base_index - 1]
+
         for n in nodes:
             # The clauses declared on raft.Node, on the running node.
             NODE.check(self.before[n.id], n.node)
             self.before[n.id] = snapshot(n.node)
             # What the node stored is what it decided, so a restart resumes it.
-            assert self.stores[n.id].entries() == logs[n.id]
-            assert (self.stores[n.id].meta("term", 0), self.stores[n.id].meta("voted_for")) == (n.term, n.voted_for)
-            assert n.applied <= n.commit_index <= len(logs[n.id])
+            store = self.stores[n.id]
+            assert store.entries() == n.log and store.base() == (n.base_index, n.node.base_term)
+            assert (store.meta("term", 0), store.meta("voted_for")) == (n.term, n.voted_for)
+            assert n.base_index <= n.applied <= n.commit_index <= n.last_index
             if n.role == "leader":
                 # Election Safety: at most one leader is elected in a term.
                 assert self.leaders.setdefault(n.term, n.id) == n.id, f"two leaders in term {n.term}"
                 # Leader Append-Only: a leader only appends to its log.
                 before = self.leader_logs.get(n.id)
                 if before and before[0] == n.term:
-                    assert raft.is_prefix(before[1], tuple(logs[n.id]))
-            self.leader_logs[n.id] = (n.term, tuple(logs[n.id])) if n.role == "leader" else None
-            # Record what each node counts as committed, and in which term.
-            for k in range(self.seen_commit.get(n.id, 0) + 1, n.commit_index + 1):
+                    assert raft.same_entries(*before[1:], n.base_index, n.node.terms, n.node.values)
+            self.leader_logs[n.id] = (
+                (n.term, n.base_index, list(n.node.terms), list(n.node.values)) if n.role == "leader" else None
+            )
+            # Record what each node counts as committed, and in which term; a snapshot's entries, others recorded.
+            for k in range(max(self.seen_commit.get(n.id, 0), n.base_index) + 1, n.commit_index + 1):
                 # State Machine Safety: one entry per index, whoever applies it.
-                assert self.committed.setdefault(k, (logs[n.id][k - 1], n.term))[0] == logs[n.id][k - 1]
+                assert self.committed.setdefault(k, (entry(n, k), n.term))[0] == entry(n, k)
             self.seen_commit[n.id] = n.commit_index
         for n in nodes:
             for m in nodes:
-                # Log Matching: an entry with the same index and term means the same log up to it.
-                for k in range(1, min(len(logs[n.id]), len(logs[m.id])) + 1):
-                    if logs[n.id][k - 1][0] == logs[m.id][k - 1][0]:
-                        assert logs[n.id][:k] == logs[m.id][:k]
-            # Leader Completeness: a leader holds every entry committed in an earlier term.
+                # Log Matching: an entry with the same index and term means the same log up to it, as both keep it.
+                first = max(n.base_index, m.base_index) + 1
+                for k in range(first, min(n.last_index, m.last_index) + 1):
+                    if entry(n, k)[0] == entry(m, k)[0]:
+                        assert all(entry(n, j) == entry(m, j) for j in range(first, k + 1))
+            # Leader Completeness: a leader holds every entry committed in an earlier term, or a snapshot past it.
             if n.role == "leader":
-                for k, (entry, term) in self.committed.items():
-                    if term < n.term:
-                        assert k <= len(logs[n.id]) and logs[n.id][k - 1] == entry
-        # The same entries give the same state.
+                for k, (e, term) in self.committed.items():
+                    if term < n.term and k > n.base_index:
+                        assert k <= n.last_index and entry(n, k) == e
+        # The same entries give the same state, however a node came by them: applied, or a snapshot.
         applied = {n.id: n.applied for n in nodes}
         for a in nodes:
             for b in nodes:
                 if applied[a.id] == applied[b.id]:
-                    assert dict_keys(self.stores[a.id].conn, "d") == dict_keys(self.stores[b.id].conn, "d")
+                    assert state(self.stores[a.id]) == state(self.stores[b.id])
+
+    def check_states(self) -> None:
+        """Each node's state is what applying the committed entries in order, from the first, gives."""
+        reference = Store(":memory:")
+        done = 0
+        for n in sorted(self.nodes.values(), key=lambda n: n.applied):
+            entries = [self.committed[k][0][1] for k in range(done + 1, n.applied + 1)]
+            if entries:
+                reference.apply(done + 1, entries)
+                done = n.applied
+            assert state(self.stores[n.id]) == state(reference), f"{n.id} at {n.applied}"
 
     def heal(self) -> None:
         """On a network that delivers every message within a tick, the cluster commits again on every node."""
@@ -125,15 +155,19 @@ class Sim:
             while self.network:
                 m = self.network.pop(0)
                 self.send(self.nodes[m["dest"]].receive(m))
+                self.make_snapshots()
+                self.check()  # before entries are compacted away, so every commit is seen
             for n in self.nodes.values():
                 self.apply(n)
-            self.check()
+                self.make_snapshots()
+                self.check()
             leader = next((n for n in self.nodes.values() if n.role == "leader"), None)
             if (
                 leader
-                and leader.log[-1][0] == leader.term
-                and all(n.applied == len(leader.log) for n in self.nodes.values())
+                and term_of_last(leader) == leader.term
+                and all(n.applied == leader.last_index for n in self.nodes.values())
             ):
+                self.check_states()
                 return
             self.now += TICK
             for n in self.nodes.values():
@@ -141,10 +175,37 @@ class Sim:
         raise AssertionError("the healed cluster did not commit")
 
 
+def term_of_last(n: Replica) -> int:
+    return raft.term_at(n.base_index, n.node.base_term, n.node.terms, n.last_index)
+
+
+def state(s: Store) -> list[Any]:
+    return [s.conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in ("dicts", "lists", "files")]
+
+
 @pytest.mark.parametrize("size", [1, 2, 3, 5])
 @pytest.mark.parametrize("seed", range(60))
 def test_random_behaviours(seed: int, size: int) -> None:
     sim = Sim(seed, size)
+    for _ in range(600):
+        sim.step()
+    sim.heal()
+
+
+@pytest.fixture
+def compacting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compact after every few entries, and send snapshots in small chunks, so a run does both often."""
+    from clusterio import replica
+
+    monkeypatch.setattr(replica, "COMPACT_AFTER", 3)
+    monkeypatch.setattr(replica, "COMPACT_KEEP", 1)
+    monkeypatch.setattr(replica, "CHUNK", 4096)
+
+
+@pytest.mark.parametrize("size", [2, 3, 5])
+@pytest.mark.parametrize("seed", range(40))
+def test_random_behaviours_with_compaction_and_snapshots(seed: int, size: int, compacting: None) -> None:
+    sim = Sim(1000 + seed, size)
     for _ in range(600):
         sim.step()
     sim.heal()

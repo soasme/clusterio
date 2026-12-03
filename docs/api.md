@@ -129,7 +129,8 @@ the node when it closes, a write waiting for a majority among them. See
 
 What this node knows of itself and the cluster, as a dict: `node`, `peers`,
 `role` (`leader`, `candidate` or `follower`), `term`, `leader`,
-`commit_index`, `applied`, `log_length`, `heard` (on a leader, the seconds
+`commit_index`, `applied`, `log_length` (the index of the last entry),
+`snapshot_index` (the last entry compacted away), `heard` (on a leader, the seconds
 since each peer last answered), `halted` (True once the node has stopped
 applying the log, as when it lacks a transaction's code; it still stores
 and votes), `failed` (True once it has stopped altogether) and `closed`. For health checks:

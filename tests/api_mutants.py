@@ -26,6 +26,7 @@ STORE = ["tests/test_store.py"]
 VALUES = ["tests/test_values.py"]
 FILES = ["tests/test_files.py"]
 TRANSACTIONS = ["tests/test_transactions.py"]
+COMPACTION = ["tests/test_compaction.py", "tests/test_raft.py::test_random_behaviours_with_compaction_and_snapshots"]
 
 # name: (file, before, after, tests)
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
@@ -288,6 +289,50 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         'if message.get("cluster") != self.cluster:',
         "if False:",
         WIRE,
+    ),
+    # Compaction and snapshots.
+    "a snapshot wakes no one": (
+        "cluster.py",
+        "            if self.raft.applied != applied:  # a snapshot replaced the state: wake whoever waits on it\n"
+        "                self._wake()",
+        "            pass",
+        COMPACTION,
+    ),
+    "compaction drops entries not yet applied": (
+        "replica.py",
+        "node.compact(max(node.base_index, self.applied - COMPACT_KEEP))",
+        "node.compact(max(node.base_index, node.commit_index - COMPACT_KEEP))",
+        COMPACTION,
+    ),
+    "a repeated first chunk starts the transfer again": (
+        "replica.py",
+        'if m["offset"] == 0 and not same:',
+        'if m["offset"] == 0:',
+        COMPACTION,
+    ),
+    "a chunk is taken wherever it falls": (
+        "replica.py",
+        '        if m["offset"] != incoming.received:',
+        "        if False:",
+        COMPACTION,
+    ),
+    "a lost chunk is never sent again": (
+        "replica.py",
+        "        if self.now - transfer.sent < RESEND:",
+        "        if transfer.sent > float('-inf') and transfer.offset > 0:",
+        COMPACTION,
+    ),
+    "a snapshot is installed without its log": (
+        "replica.py",
+        "                entries = list(zip(node.terms, node.values, strict=True))\n",
+        "                entries = []\n",
+        COMPACTION,
+    ),
+    "a snapshot does not carry the clock": (
+        "store.py",
+        '("now", clock[0] if clock else 0.0)',
+        '("now", 0.0)',
+        COMPACTION,
     ),
 }
 

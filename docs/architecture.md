@@ -70,7 +70,14 @@ only. On top of the paper:
 - a leader that has not heard from a majority for an election timeout steps
   down;
 - a leader that closes tells its followers its commit index first;
-- followers forward writes to the leader.
+- followers forward writes to the leader;
+- a node compacts its log (section 7 of the paper): once 10,000 entries it
+  has applied are in its log, it drops all but the last 1,000, as their
+  effects are in its tables. A follower that needs a dropped entry gets the
+  leader's database instead, copied as of one applied index on a thread of
+  its own, and sent in chunks of 1 MiB, each acknowledged. The follower
+  replaces its tables with it in one transaction, keeping the entries of
+  its log after the snapshot's last if they agree with it (Figure 13).
 
 `raft.Node` is the node and its specification at once: a dataclass whose
 fields are the server's state and whose methods are its actions, with

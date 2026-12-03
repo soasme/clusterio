@@ -42,7 +42,9 @@ Without one, a write raises `clusterio.Unavailable` (a `TimeoutError`)
 after the cluster's `timeout`, 5 seconds by default. The write may still be
 applied later, if the entry reached a node that goes on to lead, so retry
 writes that are safe to repeat, or make them transactions that check
-whether they already happened.
+whether they already happened. It may also have been applied already: a
+node that fell far behind takes a snapshot of the state instead of the
+entries, and the results of the writes in it do not come with it.
 
 A write that is sent again after a lost reply is applied once: each carries
 a request id, and the nodes remember the ids of the last 10,000 entries.
@@ -73,7 +75,6 @@ chrony), and keep a node whose clock jumped forward out of the cluster.
 ## Limits
 
 - Membership is fixed by `CLUSTERIO_PEERS`.
-- The log is not compacted, so it grows with every write.
 - Values are read and written whole; a file is held in memory. One write,
   value and all, is at most 64 MiB of JSON (a file, about 48 MiB); a larger
   one raises `ValueError`.

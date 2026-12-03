@@ -54,8 +54,16 @@ what it decides before sending what it says, and calls `timeout` and
 
 A node alone cannot know what the rest of the cluster guarantees, so its
 actions `Require` it: messages are well formed, as a leader sends them, and
-no leader contradicts an entry the node counted committed. The second is
-Leader Completeness, which the model of a cluster checks.
+no leader contradicts an entry the node counted committed, nor sends a
+snapshot that does. The second is Leader Completeness, which the model of a
+cluster checks.
+
+A node's log starts after its snapshot: `base_index` and `base_term` name
+the last entry compacted into it, and the clauses speak of indexes, not of
+positions in a list. `compact` and `receive_snapshot` are actions like the
+others, and two clauses are about them: a snapshot only grows, and no step
+changes an entry the node counted committed, whether it keeps it in its log
+or in its snapshot.
 
 ## 2. A cluster is model-checked against Raft's safety properties
 
@@ -90,7 +98,11 @@ Figure 3, each as its own invariant:
 
 Two ghost variables keep the history the properties speak of: who was
 elected in each term, and which entry each server counted as committed, in
-which term.
+which term. A leader may also send a snapshot of its committed entries, at
+any time: the receiver takes it as Figure 13 of the paper says, keeping its
+own entries after the snapshot's last if it holds that entry. The model
+keeps whole logs, so the properties still speak of every entry, and a
+snapshot replaces a prefix.
 
 | Model | Bounds | States | Run by |
 | --- | --- | --- | --- |
@@ -108,7 +120,14 @@ seeded runs over clusters of 1, 2, 3 and 5 nodes it checks:
 - every clause declared on `Node`, read from its source and evaluated on
   each running node ([`tests/clauses.py`](../tests/clauses.py));
 - the five safety properties, keeping the history they need;
-- that what each node stored is what it decided, so a restart resumes it.
+- that what each node stored is what it decided, so a restart resumes it;
+- that nodes that applied as many entries hold the same state.
+
+Another 120 runs compact the log every three entries and send snapshots in
+small chunks, which the network loses, repeats and reorders like any
+message. After healing, each node's state must be what applying the
+committed entries in order gives, whether it applied them or took a
+snapshot.
 
 Then it heals the network and checks that the cluster commits again. A
 scripted test reproduces the paper's Figure 8, where a leader must not
@@ -123,8 +142,10 @@ leader's commit index past what matched, commit without a majority, take
 half for a majority, append without the log check, keep a conflicting
 entry, forget a vote given, truncate a log's terms but not its values,
 follow a leader of an older term, back up one entry at a time after a
-rejection. `make mutants` fails unless the simulation or Tanny catches
-every one. The fault tests of the next section, alone, catch nine of the
+rejection, forget the term of the last entry compacted, skip entries past a
+snapshot, keep a log that conflicts with a snapshot, take a snapshot
+without counting it committed. `make mutants` fails unless the simulation
+or Tanny catches every one. The fault tests of the next section, alone, catch nine of the first
 twelve; the three they miss need exact interleavings that the simulation
 and the model checker find.
 

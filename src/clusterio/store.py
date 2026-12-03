@@ -32,6 +32,34 @@ CREATE TABLE IF NOT EXISTS lists (name TEXT, pos INTEGER, value TEXT NOT NULL, P
 CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
 """
 
+# What a snapshot holds of a store, besides its clock: the state machine and the requests it remembers.
+STATE_TABLES = ("dicts", "lists", "files", "requests")
+
+
+def snapshot_point(path: str) -> tuple[int, int]:
+    """The index a snapshot file has applied and its entry's term; ``ValueError`` if it is not a snapshot."""
+    try:
+        conn = connect(path, readonly=True)
+    except sqlite3.Error as e:
+        raise ValueError(f"{path} is not a snapshot: {e}") from None
+    try:
+        tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if not {"meta", "log", *STATE_TABLES} <= tables:
+            raise ValueError(f"{path} is not a snapshot: it lacks tables")
+        meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+        applied, base_index = meta.get("applied", 0), meta.get("base_index", 0)
+        if applied == base_index:
+            return applied, meta.get("base_term", 0)
+        row = conn.execute("SELECT term FROM log WHERE idx = ?", (applied,)).fetchone()
+        if row is None:
+            raise ValueError(f"{path} is not a snapshot: it lacks the term of its last applied entry")
+        return applied, row[0]
+    except sqlite3.Error as e:
+        raise ValueError(f"{path} is not a snapshot: {e}") from None
+    finally:
+        conn.close()
+
+
 # Entries remember their request id this many indexes, so a retried write is applied once.
 DEDUPE_WINDOW = 10_000
 
@@ -190,6 +218,63 @@ class Store:
             self.conn.executemany(
                 "INSERT INTO log VALUES (?, ?, ?)", [(start + k, t, e) for k, (t, e) in enumerate(entries)]
             )
+
+    # Snapshots: the state machine as of an applied index, which the entries up to it are no longer needed for.
+
+    def base(self) -> tuple[int, int]:
+        """The index and term of the last entry dropped from the log: its effects are in the state, as applied."""
+        return self.meta("base_index", 0), self.meta("base_term", 0)
+
+    def compact(self, index: int, term: int) -> None:
+        """Drop the log up to ``index``, which has been applied and whose entry is of ``term``."""
+        with self._tx():
+            self.conn.execute("DELETE FROM log WHERE idx <= ?", (index,))
+            self.conn.executemany(
+                "INSERT OR REPLACE INTO meta VALUES (?, ?)", [("base_index", index), ("base_term", term)]
+            )
+
+    def export_snapshot(self, path: str) -> tuple[int, int]:
+        """Copy this store to ``path``, as of one moment: the index the copy has applied, and its entry's term.
+
+        A file store is copied on a connection of its own, so another thread may do it while the node runs.
+        """
+        conn = self.conn if self.path == ":memory:" else connect(self.path, readonly=True)
+        try:
+            conn.execute("VACUUM INTO ?", (path,))
+        finally:
+            if conn is not self.conn:
+                conn.close()
+        return snapshot_point(path)
+
+    def install_snapshot(self, path: str, index: int, term: int, entries: list[tuple[int, str]]) -> None:
+        """Replace the state with the snapshot at ``path``, of ``index`` and ``term``; ``entries`` follow it.
+
+        ``ValueError`` if the file is not such a snapshot; the store is then unchanged.
+        """
+        if snapshot_point(path) != (index, term):
+            raise ValueError(f"{path} is not a snapshot of index {index}, term {term}")
+        self.conn.execute("ATTACH DATABASE ? AS snapshot", (path,))
+        try:
+            with self._tx():
+                for table in STATE_TABLES:
+                    self.conn.execute(f"DELETE FROM main.{table}")  # noqa: S608  # our own table names
+                    self.conn.execute(f"INSERT INTO main.{table} SELECT * FROM snapshot.{table}")  # noqa: S608
+                clock = self.conn.execute("SELECT value FROM snapshot.meta WHERE key = 'now'").fetchone()
+                self.conn.executemany(
+                    "INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                    [
+                        ("applied", index),
+                        ("base_index", index),
+                        ("base_term", term),
+                        ("now", clock[0] if clock else 0.0),
+                    ],
+                )
+                self.conn.execute("DELETE FROM log")
+                self.conn.executemany(
+                    "INSERT INTO log VALUES (?, ?, ?)", [(index + 1 + k, t, e) for k, (t, e) in enumerate(entries)]
+                )
+        finally:
+            self.conn.execute("DETACH DATABASE snapshot")
 
     # The state machine.
 

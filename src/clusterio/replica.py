@@ -9,18 +9,28 @@ delivers messages to the node's actions, and keeps time, calling
 
 from __future__ import annotations
 
+import base64
+import binascii
+import contextlib
 import logging
+import os
 import random
+import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from . import raft
 from .raft import NONE, Message, Node
-from .store import Store, is_utf8, utf8_size
+from .store import Store, is_utf8, snapshot_point, utf8_size
 
 HEARTBEAT = 0.05
 BATCH_BYTES = 64 * 2**20  # entries in one append-entries message, at most, unless one entry is larger
 ELECTION = (0.15, 0.3)
+COMPACT_AFTER = 10_000  # applied entries in the log before it is compacted
+COMPACT_KEEP = 1_000  # of them, the last kept, for followers a little behind, which a snapshot would cost more
+CHUNK = 2**20  # bytes of a snapshot in one message
+RESEND = 0.5  # seconds without an answer before a snapshot's chunk is sent again
 
 log = logging.getLogger("clusterio")
 
@@ -38,7 +48,50 @@ FIELDS: dict[str, dict[str, type]] = {
         "entry_values": list,
     },
     "appended": {"term": int, "source": str, "success": bool, "match_index": int},
+    "snapshot_chunk": {
+        "term": int,
+        "source": str,
+        "index": int,
+        "last_term": int,
+        "offset": int,
+        "size": int,
+        "data": str,
+    },
+    "snapshot_ack": {"term": int, "source": str, "index": int, "received": int},
 }
+
+
+@dataclass
+class Snapshot:
+    """A file holding the state machine as of ``index``, whose entry is of ``term``."""
+
+    path: str
+    index: int
+    term: int
+    size: int
+
+
+@dataclass
+class Transfer:
+    """A snapshot a leader is sending a peer, ``offset`` bytes of it acknowledged."""
+
+    term: int
+    snapshot: Snapshot
+    offset: int = 0
+    sent: float = float("-inf")  # when the chunk at ``offset`` was last sent
+
+
+@dataclass
+class Incoming:
+    """A snapshot a follower is receiving, into ``path``."""
+
+    source: str
+    term: int
+    index: int
+    last_term: int
+    size: int
+    path: str
+    received: int = 0
 
 
 class Replica:
@@ -47,19 +100,40 @@ class Replica:
         self.store = store
         self.rng = rng or random.Random()
         log = store.entries()
+        base_index, base_term = store.base()
         self.applied: int = store.meta("applied", 0)
         self.node = Node(
             id=id,
             peers=tuple(m for m in members if m != id),
             term=store.meta("term", 0),
             voted_for=store.meta("voted_for") or NONE,
+            base_index=base_index,
+            base_term=base_term,
             terms=[t for t, _ in log],
             values=[v for _, v in log],
             commit_index=self.applied,  # what it applied was committed
         )
         self._stored_vote = (self.node.term, self.node.voted_for)
-        self._stored_terms = list(self.node.terms)
+        self._stored_base = base_index
+        self._stored_terms = list(self.node.terms)  # of the stored entries after the base
         self._stored_commit = self.node.commit_index  # entries up to here are stored and never change
+        # Snapshots: where their files go, the leader's latest and what it sends, and what a follower receives.
+        if store.path == ":memory:":
+            self._scratch: tempfile.TemporaryDirectory[str] | None = tempfile.TemporaryDirectory(prefix="clusterio-")
+            self.directory = self._scratch.name
+        else:
+            self._scratch = None
+            self.directory = os.path.dirname(os.path.abspath(store.path))
+            for name in os.listdir(self.directory):  # left by a node that stopped while making or receiving one
+                if name.startswith(("snapshot-", "incoming-")) and name.endswith(".db"):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(os.path.join(self.directory, name))
+        self.snapshot: Snapshot | None = None
+        self.wanted: set[str] = set()  # peers waiting for a snapshot to be made
+        self.outgoing: dict[str, Transfer] = {}
+        self.incoming: Incoming | None = None
+        self._installing: Incoming | None = None
+        self._files: set[str] = set()
         self.heard: dict[str, float] = {}  # when each peer last answered this leader
         self.now = 0.0
         self.election_due = 0.0
@@ -93,11 +167,28 @@ class Replica:
 
     @property
     def log(self) -> list[tuple[int, str]]:
+        """The entries after the snapshot's last, at ``base_index + 1`` on."""
         return list(zip(self.node.terms, self.node.values, strict=True))
+
+    @property
+    def base_index(self) -> int:
+        return self.node.base_index
+
+    @property
+    def last_index(self) -> int:
+        return self.node.base_index + len(self.node.terms)
 
     def committed(self) -> list[str]:
         """Entries committed but not applied; the caller applies them and moves ``applied``."""
-        return self.node.values[self.applied : self.node.commit_index]
+        base = self.node.base_index
+        return self.node.values[self.applied - base : self.node.commit_index - base]
+
+    def compact(self) -> None:
+        """Drop applied entries from the log once there are enough of them: the store holds their effects."""
+        node = self.node
+        if self.applied - node.base_index >= COMPACT_AFTER:
+            node.compact(max(node.base_index, self.applied - COMPACT_KEEP))
+            self._step([])
 
     # Time.
 
@@ -145,8 +236,15 @@ class Replica:
         node = self.node
         if m["source"] not in node.peers:
             return False
+        last = node.base_index + len(node.terms)
         if m["type"] == "appended":
-            return m["match_index"] <= len(node.terms) or m["term"] != node.term  # a stale answer is ignored anyway
+            return m["match_index"] <= last or m["term"] != node.term  # a stale answer is ignored anyway
+        if m["type"] == "snapshot_chunk":
+            try:
+                data = base64.b64decode(m["data"], validate=True)
+            except (binascii.Error, ValueError):
+                return False
+            return 1 <= m["last_term"] <= m["term"] and m["index"] >= 1 and m["offset"] + len(data) <= m["size"]
         if m["type"] == "append_entries":
             terms, values = m["entry_terms"], m["entry_values"]
             if not all(type(t) is int for t in terms) or not all(type(v) is str and is_utf8(v) for v in values):
@@ -154,7 +252,7 @@ class Replica:
             if not raft.well_formed(m["term"], m["prev_log_index"], m["prev_log_term"], terms, values):
                 return False
             if m["term"] >= node.term and not raft.keeps_committed(
-                node.terms, node.commit_index, m["prev_log_index"], terms
+                node.base_index, node.base_term, node.terms, node.commit_index, m["prev_log_index"], terms
             ):
                 # No leader sends this: Raft is broken somewhere. Refuse it rather than lose a committed entry.
                 log.error("node %s refused entries from %s that contradict its committed log", node.id, m["source"])
@@ -189,9 +287,147 @@ class Replica:
             out = node.receive_appended(m["term"], m["source"], m["success"], m["match_index"])
             if m["term"] == node.term:
                 self.heard[m["source"]] = self.now
+        elif kind == "snapshot_chunk":
+            out = self._receive_chunk(m)
+        elif kind == "snapshot_ack":
+            out = self._receive_ack(m)
         else:  # accepts() let no other type through
             raise AssertionError(kind)
         return self._step(out)
+
+    # Snapshots, sent in chunks: each answered, by a follower, with how much it has; the last, by the node.
+
+    def snapshot_made(self, snapshot: Snapshot) -> list[Message]:
+        """A snapshot was made, as ``wanted`` asked: send it to the peers that want it."""
+        self._files.add(snapshot.path)
+        if self.node.role != "leader" or snapshot.index < self.node.base_index:
+            return self._step([])  # too late: a newer one will be wanted
+        self.snapshot = snapshot
+        wanted, self.wanted = self.wanted, set()
+        return self._step([{"type": "snapshot", "term": self.node.term, "source": self.id, "dest": p} for p in wanted])
+
+    def make_snapshot(self) -> Snapshot:
+        """Copy the store into a new file of the snapshot directory: what a node does when ``wanted`` is not empty."""
+        fd, path = tempfile.mkstemp(prefix="snapshot-", suffix=".db", dir=self.directory)
+        os.close(fd)
+        os.remove(path)  # VACUUM INTO writes a new file
+        index, term = self.store.export_snapshot(path)
+        return Snapshot(path, index, term, os.path.getsize(path))
+
+    def _send_snapshot(self, peer: str) -> list[Message]:
+        """What to send ``peer``, which needs a snapshot: the next chunk of one, or nothing yet."""
+        node = self.node
+        transfer = self.outgoing.get(peer)
+        if transfer is None or transfer.term != node.term:
+            if self.snapshot is None or self.snapshot.index < node.base_index:
+                self.wanted.add(peer)  # its next entry is in no snapshot this node has made
+                return []
+            transfer = self.outgoing[peer] = Transfer(node.term, self.snapshot)
+        if self.now - transfer.sent < RESEND:
+            return []  # answered soon, or sent again then
+        transfer.sent = self.now
+        snapshot = transfer.snapshot
+        with open(snapshot.path, "rb") as f:
+            f.seek(transfer.offset)
+            data = f.read(CHUNK)
+        return [
+            {
+                "type": "snapshot_chunk",
+                "term": node.term,
+                "source": self.id,
+                "dest": peer,
+                "index": snapshot.index,
+                "last_term": snapshot.term,
+                "offset": transfer.offset,
+                "size": snapshot.size,
+                "data": base64.b64encode(data).decode(),
+            }
+        ]
+
+    def _receive_ack(self, m: dict[str, Any]) -> list[Message]:
+        transfer = self.outgoing.get(m["source"])
+        if m["term"] == self.node.term:
+            self.heard[m["source"]] = self.now
+        if transfer is None or (m["term"], m["index"]) != (transfer.term, transfer.snapshot.index):
+            return []
+        transfer.offset = min(m["received"], transfer.snapshot.size)  # back to where it is, if it lost some
+        transfer.sent = float("-inf")
+        return self._send_snapshot(m["source"])
+
+    def _receive_chunk(self, m: dict[str, Any]) -> list[Message]:
+        node = self.node
+        if m["term"] < node.term:
+            return []  # from a deposed leader: dropped
+        self._reset_election()  # a leader is sending
+        key = (m["source"], m["term"], m["index"], m["last_term"], m["size"])
+        incoming = self.incoming
+        same = incoming is not None and (
+            (incoming.source, incoming.term, incoming.index, incoming.last_term, incoming.size) == key
+        )
+        if m["offset"] == 0 and not same:  # another snapshot, or none under way: receive this one
+            self._drop_incoming()
+            fd, path = tempfile.mkstemp(prefix="incoming-", suffix=".db", dir=self.directory)
+            os.close(fd)
+            self._files.add(path)
+            incoming = self.incoming = Incoming(*key, path)
+        elif not same:
+            return [self._ack(m, 0)]  # part of a snapshot this node is not receiving: ask for it from the start
+        assert incoming is not None  # this one, or the one under way
+        if m["offset"] != incoming.received:
+            return [self._ack(m, incoming.received)]  # a chunk was lost or repeated: say where it is
+        data = base64.b64decode(m["data"])
+        with open(incoming.path, "ab") as f:
+            f.write(data)
+        incoming.received += len(data)
+        if incoming.received < incoming.size:
+            return [self._ack(m, incoming.received)]
+        self.incoming = None
+        try:
+            point = snapshot_point(incoming.path)
+        except ValueError:
+            point = None
+        agrees = raft.snapshot_agrees(
+            node.base_index, node.base_term, node.terms, node.commit_index, incoming.index, incoming.last_term
+        )
+        if point != (incoming.index, incoming.last_term) or not agrees:
+            log.error("node %s refused a snapshot from %s that is not of what it says", node.id, incoming.source)
+            self._drop_file(incoming.path)
+            return []
+        self._installing = incoming
+        try:
+            out = node.receive_snapshot(m["term"], m["source"], incoming.index, incoming.last_term)
+            self._step([])  # installs it, while its file is known to be the one being installed
+        finally:
+            self._installing = None
+            self._drop_file(incoming.path)
+        return out
+
+    def _ack(self, m: dict[str, Any], received: int) -> Message:
+        return {
+            "type": "snapshot_ack",
+            "term": self.node.term,
+            "source": self.id,
+            "dest": m["source"],
+            "index": m["index"],
+            "received": received,
+        }
+
+    def _drop_incoming(self) -> None:
+        if self.incoming is not None:
+            self._drop_file(self.incoming.path)
+            self.incoming = None
+
+    def _drop_file(self, path: str) -> None:
+        self._files.discard(path)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
+
+    def close(self) -> None:
+        """Remove the snapshot files this replica made or received."""
+        for path in list(self._files):
+            self._drop_file(path)
+        if self._scratch is not None:
+            self._scratch.cleanup()
 
     # Helpers.
 
@@ -209,13 +445,26 @@ class Replica:
         if (node.term, node.voted_for) != self._stored_vote:
             self.store.save_vote(node.term, node.voted_for or None)
             self._stored_vote = (node.term, node.voted_for)
+        if node.base_index != self._stored_base:
+            installing = self._installing
+            if installing is not None and node.base_index == installing.index:
+                # The snapshot replaces the state, and the log is what the node kept after it, in one transaction.
+                entries = list(zip(node.terms, node.values, strict=True))
+                self.store.install_snapshot(installing.path, node.base_index, node.base_term, entries)
+                self.applied = node.base_index
+                self._stored_terms = list(node.terms)
+            else:
+                self.store.compact(node.base_index, node.base_term)
+                del self._stored_terms[: node.base_index - self._stored_base]
+            self._stored_base = node.base_index
         # Entries committed before this step never change; compare the rest. Same index and term, same entry.
+        base = node.base_index
         stored = self._stored_terms
-        k = min(self._stored_commit, len(stored), len(node.terms))
+        k = max(0, min(self._stored_commit - base, len(stored), len(node.terms)))
         while k < len(stored) and k < len(node.terms) and stored[k] == node.terms[k]:
             k += 1
         if k < len(stored) or k < len(node.terms):
-            self.store.write_log(k + 1, list(zip(node.terms[k:], node.values[k:], strict=True)))
+            self.store.write_log(base + k + 1, list(zip(node.terms[k:], node.values[k:], strict=True)))
             del stored[k:]
             stored.extend(node.terms[k:])
         self._stored_commit = node.commit_index
@@ -223,9 +472,36 @@ class Replica:
             self.heard = {p: self.now for p in node.peers}  # a new leader
         if node.role != "leader":
             self.heard = {}
-        if any(m["type"] == "append_entries" for m in out):
+        if any(m["type"] in ("append_entries", "snapshot") for m in out):
             self.heartbeat_due = self.now + HEARTBEAT
-        return [fit(m) for m in out]
+        sent: list[Message] = []
+        for m in out:
+            sent.extend(self._send_snapshot(str(m["dest"])) if m["type"] == "snapshot" else [fit(m)])
+        self._forget_transfers()
+        return sent
+
+    def _forget_transfers(self) -> None:
+        """Stop sending snapshots no peer needs any more, and remove files no transfer uses."""
+        node = self.node
+        if node.role != "leader":
+            self.outgoing.clear()
+            self.wanted.clear()
+            self.snapshot = None
+        for peer, transfer in list(self.outgoing.items()):
+            if transfer.term != node.term or node.next_index[peer] > node.base_index:
+                del self.outgoing[peer]
+        self.wanted = {p for p in self.wanted if node.next_index[p] <= node.base_index}
+        if not self.outgoing and not self.wanted:
+            self.snapshot = None  # as large as the store: made again when a peer needs one
+        used = {t.snapshot.path for t in self.outgoing.values()}
+        if self.snapshot is not None:
+            used.add(self.snapshot.path)
+        if self.incoming is not None:
+            used.add(self.incoming.path)
+        if self._installing is not None:
+            used.add(self._installing.path)
+        for path in self._files - used:
+            self._drop_file(path)
 
 
 def fit(m: Message) -> Message:

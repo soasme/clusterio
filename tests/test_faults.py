@@ -29,7 +29,7 @@ from linearizable import UNKNOWN, Op, linearizable
 from test_cluster import free_ports
 
 import clusterio
-from clusterio import Cluster, Unavailable
+from clusterio import Cluster, Unavailable, replica
 
 NAMES = ["a", "b", "c"]
 KEYS = ["k0", "k1", "k2"]
@@ -163,6 +163,14 @@ class Harness:
                 node.close()
 
 
+def compacting(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    """Compact every few entries and send snapshots in small chunks, so faults meet both often."""
+    if on:
+        monkeypatch.setattr(replica, "COMPACT_AFTER", 20)
+        monkeypatch.setattr(replica, "COMPACT_KEEP", 2)
+        monkeypatch.setattr(replica, "CHUNK", 4096)
+
+
 def run_clients(h: Harness, seconds: float, op: Any, clients: int = 6) -> None:
     def client(i: int) -> None:
         rng = random.Random(i)
@@ -218,8 +226,12 @@ def converge(h: Harness) -> None:
     assert all(s == states[0] for s in states), states
 
 
+@pytest.mark.parametrize("compact", [False, True], ids=["log", "compacting"])
 @pytest.mark.parametrize("seed", range(3))
-def test_register_is_linearizable_under_faults(tmp_path: Path, seed: int) -> None:
+def test_register_is_linearizable_under_faults(
+    tmp_path: Path, seed: int, compact: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compacting(monkeypatch, compact)
     h = Harness(tmp_path, seed)
     history: dict[str, list[Op]] = {k: [] for k in KEYS}
     lock = threading.Lock()
@@ -263,7 +275,11 @@ def test_register_is_linearizable_under_faults(tmp_path: Path, seed: int) -> Non
 
 
 @pytest.mark.parametrize("seed", range(3))
-def test_no_acknowledged_append_is_lost_or_doubled_under_faults(tmp_path: Path, seed: int) -> None:
+@pytest.mark.parametrize("compact", [False, True], ids=["log", "compacting"])
+def test_no_acknowledged_append_is_lost_or_doubled_under_faults(
+    tmp_path: Path, seed: int, compact: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compacting(monkeypatch, compact)
     h = Harness(tmp_path, 100 + seed)
     acknowledged: set[int] = set()
     attempted: set[int] = set()
@@ -385,7 +401,11 @@ def count(key: str, by: int) -> int:
 
 
 @pytest.mark.parametrize("seed", range(2))
-def test_a_transaction_counts_once_under_faults(tmp_path: Path, seed: int) -> None:
+@pytest.mark.parametrize("compact", [False, True], ids=["log", "compacting"])
+def test_a_transaction_counts_once_under_faults(
+    tmp_path: Path, seed: int, compact: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compacting(monkeypatch, compact)
     h = Harness(tmp_path, 300 + seed)
     acknowledged, attempted = [], []
     lock = threading.Lock()
