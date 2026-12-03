@@ -75,6 +75,12 @@ without `task_done` and `join`. Raises `queue.Empty` and `queue.Full`.
 The set called `name`: a `Set`, a `collections.abc.MutableSet` of JSON
 values.
 
+### clusterio.aio
+
+The coordination types with the interfaces of `asyncio`, and `transaction`,
+`wait_for` and `sync` as coroutines. `Cluster.aio` has the same functions
+for a given node. See [Coordination](coordination.md#with-asyncio).
+
 ### clusterio.sync()
 
 Wait until this node has applied every write that completed before the

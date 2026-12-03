@@ -155,6 +155,49 @@ iteration and the comparisons and operators, which give a builtin `set`.
 Elements are equal as Python counts them, so `1`, `1.0` and `True` are one
 element. Each method is atomic; `pop` gives each element to one caller.
 
+## With asyncio
+
+`clusterio.aio` has the same types with the interfaces of `asyncio`:
+`queue`, `lock`, `semaphore`, `event` and `barrier`, and `transaction`,
+`wait_for` and `sync`, as coroutines. A waiting coroutine never blocks the
+event loop; it is woken when the node applies entries.
+
+```python
+import asyncio
+
+from clusterio import aio
+
+
+async def main():
+    jobs = aio.queue("jobs")
+    await jobs.put({"n": 1})
+    print(await jobs.get())
+    async with aio.lock("scheduler"):
+        print("one scheduler")
+
+
+asyncio.run(main())
+```
+
+| In one process | Across the cluster |
+| --- | --- |
+| `asyncio.Queue(maxsize)` | `aio.queue("name", maxsize)`: raises `asyncio.QueueEmpty` and `asyncio.QueueFull` |
+| `asyncio.Lock()` | `aio.lock("name", ttl=10)` |
+| `asyncio.BoundedSemaphore(10)` | `aio.semaphore("name", 10, ttl=10)` |
+| `asyncio.Event()` | `aio.event("name")` |
+| `asyncio.Barrier(5)` | `aio.barrier("name", 5)` |
+
+Cancelling is safe: a `get` cancelled after it took an item puts the item
+back at the front, and an `acquire` cancelled after it took a permit gives
+it back. A barrier party cancelled while it waits breaks the barrier. A
+`put` or a transaction already sent may still be applied, as after
+`Unavailable`. For another node than the default, use `Cluster.aio`, as in
+`cluster.aio.queue("jobs")`.
+
+The writes that `set()`, `release()`, `put_nowait()` and `get_nowait()`
+make take about a millisecond, and block the loop meanwhile, as SQLite
+reads do for less.
+
 ## Their state
 
 The state of each lives in dicts and lists whose names start with

@@ -147,6 +147,7 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 | `clusterio.semaphore(name, value, ttl=10)` | As `threading.BoundedSemaphore`, each permit a lease |
 | `clusterio.event(name)`, `clusterio.barrier(name, parties)` | As `threading.Event` and `threading.Barrier` |
 | `clusterio.queue(name, maxsize=0)` | As `queue.Queue`: each item to one `get`, on any host |
+| `clusterio.aio` | The same coordination types for `asyncio`: `await aio.queue("jobs").get()` |
 | `clusterio.sync()` | Make the reads that follow see every write completed before |
 | `clusterio.wait_for(predicate, timeout=None)` | Block until `predicate()` holds of this node's data |
 | `clusterio.now()` | The time; in a transaction, the same on every node |

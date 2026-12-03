@@ -132,20 +132,32 @@ class _Leases:
     def _acquire(self, blocking: bool, timeout: float | None) -> bool:
         deadline = _deadline(timeout)
         permit = secrets.token_hex(8)
-        while not (token := self._take(self._table, self.name, self.value, permit, self.ttl)):
+        while not (token := self._try(permit)):
             if not blocking or (deadline is not None and time.monotonic() >= deadline):
                 return False
             # Wait until a permit is given back or a lease lapses, as this node sees it, then try again.
-            lapse = self._next_lapse()
-            left = _left(deadline)
-            self._cluster().wait_for(lambda: self._free() > 0, timeout=lapse if left is None else min(lapse, left))
+            self._cluster().wait_for(lambda: self._free() > 0, timeout=self._wait(deadline))
+        self._hold(permit, token)
+        return True
+
+    def _try(self, permit: str) -> int:
+        """Take ``permit`` if one is free: its token, or 0."""
+        return self._take(self._table, self.name, self.value, permit, self.ttl)  # type: ignore[no-any-return]
+
+    def _wait(self, deadline: float | None) -> float:
+        """How long to wait before trying again: until the next lease lapses, or the deadline."""
+        lapse = self._next_lapse()
+        left = _left(deadline)
+        return lapse if left is None else min(lapse, left)
+
+    def _hold(self, permit: str, token: int) -> None:
+        """Count ``permit`` as this object's, and renew it while held."""
         with self._guard:
             self._permits.append(permit)
             self._tokens[permit] = token
             if self._renewer is None:
                 self._renewer = threading.Thread(target=self._renew, name=f"clusterio-{self.name}", daemon=True)
                 self._renewer.start()
-        return True
 
     def _release(self) -> bool:
         """Give back a permit; False if this object holds none, or it had lapsed."""
@@ -437,6 +449,11 @@ def _put(name: str, maxsize: int, items: builtins.list[Any]) -> bool:
     return True
 
 
+def _unget(name: str, item: Any) -> None:
+    """Put ``item`` back at the front: a get whose caller was gone when it returned."""
+    List(_in_transaction, f"clusterio.queue:{name}").insert(0, item)
+
+
 def _get(name: str) -> builtins.list[Any]:
     """[True, the first item] or [False, None] if the queue is empty."""
     q = List(_in_transaction, f"clusterio.queue:{name}")
@@ -458,6 +475,7 @@ class Queue:
         self._items = List(cluster, f"clusterio.queue:{name}")
         self._put = Transaction(_put, cluster)
         self._get = Transaction(_get, cluster)
+        self._unget = Transaction(_unget, cluster)
 
     def put(self, item: Any, block: bool = True, timeout: float | None = None) -> None:
         deadline = _deadline(timeout)

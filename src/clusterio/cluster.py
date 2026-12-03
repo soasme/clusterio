@@ -16,7 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 from . import store
 from .coordination import Barrier, Event, Lock, Queue, Semaphore, Set
@@ -24,6 +24,9 @@ from .data import Dict, File, List, Transaction, open_file
 from .net import Transport
 from .replica import Replica
 from .store import Store, dumps
+
+if TYPE_CHECKING:
+    from .aio import API
 
 log = logging.getLogger("clusterio")
 
@@ -82,6 +85,7 @@ class Cluster:
         self._halted = False  # stopped applying the log: it still stores and votes
         self._failed = False  # stopped taking part in Raft at all, after a failed step
         self._closed = False
+        self._watchers: builtins.set[Callable[[], None]] = builtins.set()  # called after each apply, and on close
         self._writes: builtins.set[concurrent.futures.Future[Any]] = builtins.set()  # writes waiting, failed on close
         self._writes_lock = threading.Lock()
         self._changed = threading.Condition()  # notified after each batch of entries is applied
@@ -200,6 +204,13 @@ class Cluster:
         return future.result(self.timeout)
 
     @property
+    def aio(self) -> API:
+        """The asyncio functions of ``clusterio.aio``, on this node."""
+        from .aio import API
+
+        return API(self._self)
+
+    @property
     def leader(self) -> str | None:
         """The node this node follows, or None during an election."""
         return self.raft.leader
@@ -216,9 +227,7 @@ class Cluster:
         for future in writes:
             if not future.done():
                 future.set_exception(RuntimeError(f"node {self.node} is closed"))
-        with self._changed:
-            self._version += 1
-            self._changed.notify_all()
+        self._wake()
 
     def _check_open(self) -> None:
         if self._closed:
@@ -398,9 +407,24 @@ class Cluster:
             pending = self._pending.pop(result.id, None) if result.id else None
             if pending:
                 pending[1].set_result(result)
+        self._wake()
+
+    def _wake(self) -> None:
         with self._changed:
             self._version += 1
             self._changed.notify_all()
+            watchers = builtins.list(self._watchers)
+        for watcher in watchers:
+            watcher()
+
+    def _watch(self, watcher: Callable[[], None]) -> None:
+        """Call ``watcher``, from the node's thread, each time it applies entries, and when it closes."""
+        with self._changed:
+            self._watchers.add(watcher)
+
+    def _unwatch(self, watcher: Callable[[], None]) -> None:
+        with self._changed:
+            self._watchers.discard(watcher)
 
 
 _default: Cluster | None = None
