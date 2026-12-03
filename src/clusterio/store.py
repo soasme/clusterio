@@ -13,6 +13,8 @@ import base64
 import contextvars
 import importlib
 import json
+import logging
+import math
 import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -43,6 +45,9 @@ def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
         conn.executescript(SCHEMA)
     conn.execute("PRAGMA busy_timeout=5000")
     return conn
+
+
+log = logging.getLogger("clusterio")
 
 
 def dumps(value: Any) -> str:
@@ -111,13 +116,18 @@ class Store:
         results = []
         with self._tx():
             for index, text in enumerate(entries, first):
-                entry = json.loads(text)
+                entry = parse_entry(text)
+                if entry is None:  # every node skips it alike, rather than every node stopping
+                    log.error("skipped a malformed entry at index %d: %.200r", index, text)
+                    results.append(Applied(None, error=("builtins", "ValueError", ["malformed log entry"])))
+                    continue
                 results.append(self._apply_one(index, entry))
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('applied', ?)", (first + len(entries) - 1,))
             self.conn.execute("DELETE FROM requests WHERE idx <= ?", (first + len(entries) - 1 - DEDUPE_WINDOW,))
         return results
 
     def _apply_one(self, index: int, entry: dict[str, Any]) -> Applied:
+        """Apply one well-formed entry, as ``parse_entry`` gives it."""
         rid = entry.get("id")
         if rid is not None:
             if self.conn.execute("SELECT 1 FROM requests WHERE id = ?", (rid,)).fetchone():
@@ -149,6 +159,24 @@ class Store:
             self.conn.execute("ROLLBACK")
             raise
         self.conn.execute("COMMIT")
+
+
+def parse_entry(text: str) -> dict[str, Any] | None:
+    """The entry ``text`` encodes, or None unless it is ``{"id": str | None, "now": number, "op": [str, ...]}``."""
+    try:
+        entry = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(entry, dict):
+        return None
+    rid, now, op = entry.get("id"), entry.get("now"), entry.get("op")
+    if not (rid is None or isinstance(rid, str)):
+        return None
+    if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
+        return None
+    if not isinstance(op, list) or not op or not isinstance(op[0], str):
+        return None
+    return entry
 
 
 # While an entry is applied: the node's connection and the entry's time.

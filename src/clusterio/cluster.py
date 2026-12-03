@@ -341,8 +341,9 @@ class Cluster:
 
     def _receive(self, message: builtins.dict[str, Any]) -> None:
         if message.get("type") == "forward":
-            if type(message.get("entry")) is str and message.get("source") in self.peers:
-                self._send(self.raft.propose([message["entry"]]) or [])
+            entry = message.get("entry")
+            if type(entry) is str and message.get("source") in self.peers and store.parse_entry(entry) is not None:
+                self._send(self.raft.propose([entry]) or [])
         else:
             leader = self.raft.leader
             self._send(self.raft.receive(message))

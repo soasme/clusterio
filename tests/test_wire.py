@@ -201,3 +201,47 @@ def test_messages_to_a_peer_that_is_down_are_bounded_in_bytes(monkeypatch: pytes
 
     queued = asyncio.run(go())
     assert 9_000 < queued <= 10_000
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        "[1, 2]",
+        '{"now": 1, "op": ["noop"], "id": 5}',
+        '{"now": "soon", "op": ["noop"]}',
+        '{"now": NaN, "op": ["noop"]}',
+        '{"now": true, "op": ["noop"]}',
+        '{"now": 1, "op": []}',
+        '{"now": 1, "op": [3]}',
+        '{"now": 1}',
+    ],
+)
+def test_every_node_skips_a_malformed_entry_alike(text: str) -> None:
+    store = Store(":memory:")
+    good = '{"id": "r", "now": 1, "op": ["dict_set", "d", "k", 1]}'
+    results = store.apply(1, [text, good])
+    assert results[0].error is not None and results[0].error[1] == "ValueError"
+    assert results[1].error is None and store.conn.execute("SELECT count(*) FROM dicts").fetchone()[0] == 1
+    assert store.meta("applied", 0) == 2
+
+
+def test_a_leader_refuses_a_malformed_forward(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.nodes[nodes.leader()]
+        follower = nodes.nodes[nodes.follower()]
+        before = len(leader.raft.log)
+        assert follower.transport is not None
+        follower._loop.call_soon_threadsafe(
+            follower.transport.send,
+            {"type": "forward", "term": 0, "source": follower.node, "dest": leader.node, "entry": "garbage"},
+        )
+        follower.dict("d")["k"] = (
+            1  # forwarded after it on the same connection: when it is applied, the garbage arrived
+        )
+        assert len(leader.raft.log) == before + 1
+        for n in nodes.nodes.values():
+            assert not n._failed and not n._halted
+    finally:
+        nodes.close()
