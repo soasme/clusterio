@@ -94,10 +94,13 @@ class Transport:
             await asyncio.sleep(0.005)
         if self.server:
             self.server.close()
-        tasks = list(self.tasks)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.sleep(0)  # a connection accepted as the server closed: let its task start, to cancel it
+        while self.tasks:
+            tasks = list(self.tasks)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self.tasks.difference_update(tasks)
 
     def send(self, message: dict[str, Any]) -> None:
         peer = message["dest"]

@@ -221,3 +221,16 @@ def test_a_transport_sends_to_a_member_added_while_it_runs() -> None:
 
     asyncio.run(go())
     assert [m.get("n") for m in got] == [2]
+
+
+def test_a_member_added_but_never_started_leaves_three_of_four_to_commit(tmp_path: Path) -> None:
+    """Its slot counts in every majority: a, b and c are three of four. One more loss would stop writes."""
+    nodes = Nodes(tmp_path)
+    try:
+        [port] = free_ports(1)
+        nodes.nodes["a"].add_member("d", f"127.0.0.1:{port}")  # nothing listens there
+        for k in range(20):
+            nodes.nodes["b"].dict("d")[str(k)] = k
+        eventually(lambda: len(nodes.nodes["c"].dict("d")) == 20)
+    finally:
+        nodes.close()
