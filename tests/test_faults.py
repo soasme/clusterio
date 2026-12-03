@@ -412,3 +412,51 @@ def test_a_transaction_counts_once_under_faults(tmp_path: Path, seed: int) -> No
     assert len(increments) == len(set(increments)), "a transaction was applied twice"
     assert set(acknowledged) <= set(increments) <= set(attempted)
     assert counters.get("n", 0) == sum(increments)
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_a_set_pops_no_element_twice_under_faults(tmp_path: Path, seed: int) -> None:
+    h = Harness(tmp_path, 400 + seed)
+    added: set[int] = set()
+    popped: list[int] = []
+    failed_pops = 0
+    lock = threading.Lock()
+    values = itertools.count()
+
+    def op(node: Cluster, rng: random.Random, _: int) -> None:
+        nonlocal failed_pops
+        s = node.set("pool")
+        if rng.random() < 0.6:
+            with lock:
+                v = next(values)
+            try:
+                s.add(v)
+            except (Unavailable, RuntimeError):
+                return
+            with lock:
+                added.add(v)
+        else:
+            try:
+                v = s.pop()
+            except KeyError:
+                return
+            except (Unavailable, RuntimeError):  # it may have been applied all the same, for no one
+                with lock:
+                    failed_pops += 1
+                return
+            with lock:
+                popped.append(v)
+
+    try:
+        run_clients(h, 6.0, op)
+        converge(h)
+        nodes = [n for n in (h.node(x) for x in NAMES) if n is not None]
+        left = [set(n.set("pool")) for n in nodes]
+    finally:
+        h.close()
+    assert len(added) > 30 and popped
+    assert all(s == left[0] for s in left), "the nodes hold different sets"
+    assert len(popped) == len(set(popped)), "an element was popped twice"
+    assert not set(popped) & left[0], "a popped element is still there"
+    lost = added - set(popped) - left[0]
+    assert len(lost) <= failed_pops, f"lost {sorted(lost)[:10]}, with only {failed_pops} pops that raised"

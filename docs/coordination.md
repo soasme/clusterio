@@ -154,6 +154,10 @@ that no caller receives. An item is never got twice.
 iteration and the comparisons and operators, which give a builtin `set`.
 Elements are equal as Python counts them, so `1`, `1.0` and `True` are one
 element. Each method is atomic; `pop` gives each element to one caller.
+As with a queue's `get`, a `pop` that raises `Unavailable` may yet be
+applied once a majority is back, and the element it took is then given to
+no one: pop work you must not lose in a transaction that also records who
+took it.
 
 ## With asyncio
 
