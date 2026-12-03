@@ -84,6 +84,19 @@ as `os.listdir` does; directories exist while they hold a file.
 A JSON value is `None`, `bool`, `int`, `float`, `str`, or a `list` or `dict`
 (with `str` keys) of JSON values. A tuple comes back as a list.
 
+A write refuses what JSON or SQLite cannot hold, before anything is stored:
+
+- `ValueError` for NaN and infinities, for a string with a lone surrogate
+  such as `"\ud800"` (it is not Unicode text), and for lists and dicts
+  nested more than 100 deep (`clusterio.store.MAX_DEPTH`; how deep Python
+  itself can go depends on the version and the thread, so a fixed limit
+  keeps every node able to apply what one node accepted);
+- `TypeError` for bytes, sets, other objects, and dict keys that are not
+  `str`.
+
+In a transaction the same errors are raised from the write that made
+them, on every node alike, and undo the transaction.
+
 A value read out is a copy, as with `shelve`:
 
 ```python

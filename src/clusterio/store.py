@@ -50,21 +50,66 @@ def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
 log = logging.getLogger("clusterio")
 
 
-def dumps(value: Any) -> str:
-    """JSON text of ``value``; ``TypeError`` for a dict key that JSON would turn into a string."""
-    _check_keys(value)
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+MAX_DEPTH = 100  # lists and dicts in a value, one in another: far from the stack's limit on any node
+ENTRY_DEPTH = MAX_DEPTH + 3  # an entry holds a transaction's arguments three deep: {"op": ["call", name, [...]]}
 
 
-def _check_keys(value: Any) -> None:
+def dumps(value: Any, depth: int = MAX_DEPTH) -> str:
+    """JSON text of ``value``.
+
+    ``TypeError`` for a dict key that JSON would turn into a string, and
+    ``ValueError`` for text that is not Unicode, such as a lone surrogate
+    from ``"\\ud800"``: SQLite stores UTF-8, and could not store it. Also
+    ``ValueError`` for lists and dicts nested more than ``depth`` deep: how
+    deep Python can go depends on the version and the thread, so a value
+    one node could store might overflow another node's stack.
+    """
+    _check_value(value, depth)
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    _check_utf8(text)
+    return text
+
+
+def _check_utf8(text: str) -> None:
+    if not text.isascii():
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as e:
+            raise ValueError(f"a string holds {text[e.start : e.end]!r}, which is not Unicode text") from None
+
+
+def is_utf8(text: str) -> bool:
+    """Whether SQLite can store ``text``: it has no lone surrogate."""
+    try:
+        _check_utf8(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _check_value(value: Any, depth: int) -> None:
+    if isinstance(value, (dict, list, tuple)) and depth <= 0:
+        raise ValueError(f"lists and dicts nest more than {MAX_DEPTH} deep in a clusterio value")
     if isinstance(value, dict):
         for k, v in value.items():
             if not isinstance(k, str):
                 raise TypeError(f"keys of a dict in a JSON value are str, not {type(k).__name__}: {k!r}")
-            _check_keys(v)
+            _check_value(v, depth - 1)
     elif isinstance(value, (list, tuple)):
         for v in value:
-            _check_keys(v)
+            _check_value(v, depth - 1)
+
+
+def _depth(value: Any) -> int:
+    """How deep lists and dicts nest in a value JSON gave, counting up to ``ENTRY_DEPTH + 1``."""
+    deepest, level = 0, [value]
+    while deepest <= ENTRY_DEPTH:
+        containers = [x for x in level if isinstance(x, (dict, list))]
+        if not containers:
+            break
+        deepest += 1
+        level = [v for x in containers for v in (x.values() if isinstance(x, dict) else x)]
+    return deepest
 
 
 @dataclass
@@ -164,10 +209,11 @@ class Store:
 def parse_entry(text: str) -> dict[str, Any] | None:
     """The entry ``text`` encodes, or None unless it is ``{"id": str | None, "now": number, "op": [str, ...]}``."""
     try:
+        _check_utf8(text)  # the log stores it as UTF-8
         entry = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
-    if not isinstance(entry, dict):
+    if not isinstance(entry, dict) or _depth(entry) > ENTRY_DEPTH:
         return None
     rid, now, op = entry.get("id"), entry.get("now"), entry.get("op")
     if not (rid is None or isinstance(rid, str)):

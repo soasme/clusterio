@@ -16,7 +16,7 @@ from typing import Any
 
 from . import raft
 from .raft import NONE, Message, Node
-from .store import Store
+from .store import Store, is_utf8
 
 HEARTBEAT = 0.05
 BATCH_BYTES = 64 * 2**20  # entries in one append-entries message, at most, unless one entry is larger
@@ -149,7 +149,7 @@ class Replica:
             return m["match_index"] <= len(node.terms) or m["term"] != node.term  # a stale answer is ignored anyway
         if m["type"] == "append_entries":
             terms, values = m["entry_terms"], m["entry_values"]
-            if not all(type(t) is int for t in terms) or not all(type(v) is str for v in values):
+            if not all(type(t) is int for t in terms) or not all(type(v) is str and is_utf8(v) for v in values):
                 return False
             if not raft.well_formed(m["term"], m["prev_log_index"], m["prev_log_term"], terms, values):
                 return False
