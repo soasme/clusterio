@@ -203,6 +203,18 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "def _undo(undo: Callable[[R], object], result: R) -> None:\n    return\n    try:",
         AIO,
     ),
+    "a call done as its caller is cancelled is not undone": (
+        "aio.py",
+        "if outcome is not None and outcome[0] and undo is not None:",
+        "if False:",
+        AIO,
+    ),
+    "a call whose loop closed is not undone": (
+        "aio.py",
+        "            except RuntimeError:  # the loop closed: the caller is gone\n                pass",
+        "            except RuntimeError:  # the loop closed: the caller is gone\n                return",
+        AIO,
+    ),
     "an item given back goes last": (
         "coordination.py",
         'List(_in_transaction, f"clusterio.queue:{name}").insert(0, item)',

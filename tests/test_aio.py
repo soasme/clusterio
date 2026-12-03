@@ -316,3 +316,96 @@ def test_wait_for_raises_for_a_nan_timeout_and_takes_a_negative_one_as_none_left
         return await cluster.aio.wait_for(lambda: False, timeout=-1)
 
     assert run(main()) is False
+
+
+def started_worker(before: set[threading.Thread]) -> threading.Thread:
+    """The thread ``aio._call`` started since ``before``."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        new = [t for t in threading.enumerate() if t not in before and t.name == "clusterio-aio"]
+        if new:
+            return new[0]
+        time.sleep(0.005)
+    raise AssertionError("no worker started")
+
+
+def wait_until(condition: Any) -> None:
+    deadline = time.monotonic() + 5
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert condition()
+
+
+def test_a_call_that_raises_raises_at_its_caller_and_is_not_undone() -> None:
+    from clusterio.aio import _call
+
+    undone: list[Any] = []
+
+    def fail() -> None:
+        raise KeyError("k")
+
+    async def main() -> None:
+        with pytest.raises(KeyError):
+            await _call(fail, undo=undone.append)
+
+    run(main())
+    assert undone == []
+
+
+def test_a_call_finished_as_its_caller_is_cancelled_is_undone() -> None:
+    """The work is done and its result on the way, but the caller is cancelled before it arrives."""
+    from clusterio.aio import _call
+
+    undone: list[int] = []
+    gate = threading.Event()
+
+    async def main() -> None:
+        before = set(threading.enumerate())
+        task = asyncio.ensure_future(_call(lambda: gate.wait() and 7, undo=undone.append))
+        await asyncio.sleep(0)  # the task runs up to waiting for its result
+        worker = started_worker(before)
+        gate.set()
+        worker.join(5)  # blocking the loop, so the result is queued for it but not yet delivered
+        assert not worker.is_alive()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    run(main())
+    wait_until(lambda: undone == [7])
+
+
+def test_a_call_whose_loop_closed_meanwhile_is_undone() -> None:
+    """No one is left to take the result: the loop it was for has closed without cancelling its caller."""
+    from clusterio.aio import _call
+
+    undone: list[int] = []
+    gate = threading.Event()
+    loop = asyncio.new_event_loop()
+    before = set(threading.enumerate())
+    task = loop.create_task(_call(lambda: gate.wait() and 7, undo=undone.append))
+    loop.run_until_complete(asyncio.sleep(0.01))
+    worker = started_worker(before)
+    loop.close()
+    gate.set()
+    worker.join(5)
+    assert undone == [7]
+    task._log_destroy_pending = False  # it was meant to be left pending
+
+
+def test_an_undo_that_fails_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    from clusterio.aio import _call
+
+    gate = threading.Event()
+
+    def undo(_: int) -> None:
+        raise OSError("cannot undo")
+
+    async def main() -> None:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(_call(lambda: gate.wait() and 7, undo=undo), 0.05)
+
+    run(main())
+    with caplog.at_level("ERROR", logger="clusterio"):
+        gate.set()
+        wait_until(lambda: "could not undo" in caplog.text)
