@@ -267,3 +267,40 @@ def test_a_snapshot_with_other_tables_is_refused_or_fails_whole(tmp_path: Path, 
     assert everything() == before
     assert store.dict_get(target.conn, "d", "k") == "mine"
     target.close()
+
+
+def test_a_snapshot_is_read_for_its_point_and_configuration_or_refused(tmp_path: Path) -> None:
+    import json
+    import sqlite3
+
+    from clusterio import store
+    from clusterio.store import Store
+
+    s = Store(str(tmp_path / "s.db"))
+    s.save_vote(1, None)
+    s.write_log(1, [(1, json.dumps({"id": f"r{k}", "now": 1, "op": ["list_extend", "l", [k]]})) for k in range(3)])
+    s.apply(1, [v for _, v in s.entries()])
+    s.compact(3, 1)
+    at_its_base = str(tmp_path / "base.db")
+    assert s.export_snapshot(at_its_base) == (3, 1)  # nothing applied past its own snapshot: its point is that
+    s.close()
+    assert store.snapshot_config(at_its_base) is None  # an unclaimed store names no members
+
+    no_tables = tmp_path / "no_tables.db"
+    sqlite3.connect(no_tables).close()
+    not_a_database = tmp_path / "junk.db"
+    not_a_database.write_bytes(b"junk" * 100)
+    no_term = str(tmp_path / "no_term.db")
+    with sqlite3.connect(at_its_base) as db:
+        db.execute("VACUUM INTO ?", (no_term,))
+    db.close()
+    db = sqlite3.connect(no_term)
+    db.execute("UPDATE meta SET value = 1 WHERE key = 'base_index'")  # applied 3, past a base of 1, with no log
+    db.commit()
+    db.close()
+    for path, why in [(no_tables, "lacks tables"), (not_a_database, "not a snapshot"), (no_term, "lacks the term")]:
+        with pytest.raises(ValueError, match=why):
+            store.snapshot_point(str(path))
+    assert store.snapshot_config(str(not_a_database)) is None
+    assert store.snapshot_config(str(no_tables)) is None
+    assert store.snapshot_config(str(tmp_path / "missing" / "x.db")) is None

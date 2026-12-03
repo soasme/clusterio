@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from test_cluster import Nodes, eventually, free_ports
 
-from clusterio import Cluster, Unavailable, replica
+from clusterio import Cluster, Unavailable, raft, replica
 
 
 def join(nodes: Nodes, name: str, address: str) -> Cluster:
@@ -335,3 +335,31 @@ def test_members_added_at_once_from_two_nodes_are_added_or_refused_and_none_lost
         eventually(lambda: all(n.status()["members"] == everyone for n in nodes.nodes.values()))
     finally:
         nodes.close()
+
+
+def test_a_leader_appends_a_batch_in_order_and_drops_a_change_too_soon() -> None:
+    """Values and changes of members in one proposal keep their order; a change made before the last is
+    committed is dropped, and the values around it are not."""
+    import json
+
+    from clusterio.store import Store
+
+    def change(*members: str) -> str:
+        return json.dumps({"id": None, "now": 1, "op": ["members", {m: f"127.0.0.1:{9000 + ord(m)}" for m in members}]})
+
+    a = replica.Replica("a", ["a", "b", "c"], Store(":memory:"))
+    a.start(0.0)
+    a.timeout()
+    a.receive({"type": "vote", "term": 1, "source": "b", "dest": "a", "granted": True})
+    assert a.role == "leader" and a.log == [(1, raft.NOOP)]
+    a.receive({"type": "appended", "term": 1, "source": "b", "dest": "a", "success": True, "match_index": 1})
+    assert a.commit_index == 1  # the leader has committed an entry of its term: a change may go
+    add_d, add_e = change("a", "b", "c", "d"), change("a", "b", "c", "d", "e")
+    assert a.propose(["x", add_d, "y", add_e, "z"]) is not None
+    assert [v for _, v in a.log] == [raft.NOOP, "x", add_d, "y", "z"]
+    assert a.members == ("a", "b", "c", "d") and a.node.configs[2] == ("a", "b", "c", "d")
+    assert a.propose([add_e]) is None  # alone, and refused: the caller hears it was not taken
+    a.receive({"type": "appended", "term": 1, "source": "b", "dest": "a", "success": True, "match_index": 5})
+    a.receive({"type": "appended", "term": 1, "source": "c", "dest": "a", "success": True, "match_index": 5})
+    assert a.commit_index == 5
+    assert a.propose([add_e]) is not None and a.members == ("a", "b", "c", "d", "e")
