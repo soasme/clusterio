@@ -71,8 +71,9 @@ files, and keeps working when one host dies.
 pip install clusterio        # or: uv add clusterio
 ```
 
-Python 3.10 or later, on Linux and macOS. The only dependency is
-`temporal-typing`, which has none.
+Python 3.10 or later, on Linux and macOS, with no dependencies.
+`pip install clusterio[spec]` adds `temporal-typing`, to check the clauses on
+its Raft node yourself.
 
 ## Coordinate with transactions
 

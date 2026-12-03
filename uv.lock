@@ -6,12 +6,15 @@ requires-python = ">=3.10"
 name = "clusterio"
 version = "0.3.0"
 source = { editable = "." }
-dependencies = [
+
+[package.optional-dependencies]
+spec = [
     { name = "temporal-typing" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "clusterio", extra = ["spec"] },
     { name = "pytest" },
     { name = "pytest-timeout" },
     { name = "ruff" },
@@ -20,10 +23,12 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "temporal-typing", specifier = ">=0.7.0" }]
+requires-dist = [{ name = "temporal-typing", marker = "extra == 'spec'", specifier = ">=0.7.0" }]
+provides-extras = ["spec"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "clusterio", extras = ["spec"] },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-timeout", specifier = ">=2.4.0" },
     { name = "ruff", specifier = ">=0.17.6" },

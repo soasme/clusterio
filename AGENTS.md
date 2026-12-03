@@ -38,8 +38,10 @@ and speed are features.
   (https://clusterio.julin.ai): add a page to `PAGES` in
   scripts/build_docs.py; `make docs` builds it, and a push to main that
   touches docs/ deploys it.
-* The library has one runtime dependency, `temporal-typing`. Development
-  tools live in the `dev` dependency group.
+* The library has no runtime dependency. `temporal-typing`, for the
+  clauses on `raft.Node`, is the optional `spec` extra, which the `dev`
+  group installs; without it, `clusterio/_temporal_typing.py` stands in.
+  Development tools live in the `dev` dependency group.
 * Release with `python scripts/bumpversion.py patch|minor|major` (add `-y`
   to commit, tag and push). The `vX.Y.Z` tag runs
   .github/workflows/release.yml, which runs `make check` and publishes to

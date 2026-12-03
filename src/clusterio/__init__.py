@@ -16,9 +16,12 @@ import builtins
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
 
-from .cluster import Cluster, Unavailable, default, now
-from .coordination import Barrier, BrokenBarrierError, Event, Lock, Queue, Semaphore, Set
-from .data import Dict, File, List, Transaction, open_file
+from . import _temporal_typing
+
+_temporal_typing.load_raft()
+from .cluster import Cluster, Unavailable, default, now  # noqa: E402
+from .coordination import Barrier, BrokenBarrierError, Event, Lock, Queue, Semaphore, Set  # noqa: E402
+from .data import Dict, File, List, Transaction, open_file  # noqa: E402
 
 __all__ = [
     "Barrier",

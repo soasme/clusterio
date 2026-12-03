@@ -18,9 +18,11 @@ classifiers = [
     "Topic :: System :: Distributed Computing",
     "Typing :: Typed",
 ]
-dependencies = [
-    "temporal-typing>=0.7.0",
-]
+dependencies = []
+
+[project.optional-dependencies]
+# The clauses on raft.Node, for checking them; the code that runs does without.
+spec = ["temporal-typing>=0.7.0"]
 
 [project.scripts]
 clusterio = "clusterio.cli:main"
@@ -38,6 +40,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "clusterio[spec]",
     "pytest>=9.2.0",
     "pytest-timeout>=2.4.0",
     "ruff>=0.17.6",
