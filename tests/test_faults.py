@@ -371,3 +371,44 @@ def test_every_lock_grant_has_its_own_token_under_faults(tmp_path: Path, seed: i
         h.close()
     assert len(tokens) > 20
     assert len(tokens) == len(set(tokens)), "two grants had one token"
+
+
+def count(key: str, by: int) -> int:
+    """A transaction: read, compute, write; applied twice it would count twice."""
+    counters = clusterio.dict("counters")
+    counters[key] = counters.get(key, 0) + by
+    clusterio.list("increments").append(by)
+    return counters[key]
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_a_transaction_counts_once_under_faults(tmp_path: Path, seed: int) -> None:
+    h = Harness(tmp_path, 300 + seed)
+    acknowledged, attempted = [], []
+    lock = threading.Lock()
+    values = itertools.count(1)
+
+    def op(node: Cluster, rng: random.Random, _: int) -> None:
+        with lock:
+            by = next(values)  # each increment its own amount, so a doubled one shows
+            attempted.append(by)
+        try:
+            node.transaction(count)("n", by)
+        except (Unavailable, RuntimeError):
+            return
+        with lock:
+            acknowledged.append(by)
+
+    try:
+        run_clients(h, 6.0, op)
+        converge(h)
+        nodes = [n for n in (h.node(x) for x in NAMES) if n is not None]
+        states = [(dict(n.dict("counters")), list(n.list("increments"))) for n in nodes]
+    finally:
+        h.close()
+    assert len(acknowledged) > 30
+    assert all(s == states[0] for s in states), "the nodes computed different states"
+    counters, increments = states[0]
+    assert len(increments) == len(set(increments)), "a transaction was applied twice"
+    assert set(acknowledged) <= set(increments) <= set(attempted)
+    assert counters.get("n", 0) == sum(increments)
