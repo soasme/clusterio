@@ -138,3 +138,35 @@ def test_no_entry_stops_the_state_machine_and_every_node_computes_the_same(seed:
     finally:
         a.close()
         b.close()
+
+
+COORDINATION = ["_acquire", "_renew", "_release", "_put", "_get", "_unget", "_arrive", "_break", "_reset"]
+
+
+@pytest.mark.parametrize("name", COORDINATION)
+def test_no_call_of_a_coordination_transaction_stops_the_state_machine(name: str) -> None:
+    import random
+
+    from clusterio import coordination
+
+    fn = getattr(coordination, name)
+    store.TRANSACTIONS.setdefault(f"clusterio.coordination:{name}", fn)  # as a lock, queue or barrier registers it
+    rng = random.Random(name)
+    junk = [*JUNK, "clusterio.mutexes", "clusterio.queue:q"]
+    s = Store(":memory:")
+    try:
+        entries = [
+            entry(
+                None,
+                rng.choice([1, 50, 100]),
+                "call",
+                f"clusterio.coordination:{name}",
+                [rng.choice(junk) for _ in range(rng.randint(0, 6))],
+                {},
+            )
+            for _ in range(200)
+        ]
+        results = s.apply(1, entries)  # raises if any entry stops it
+        assert len(results) == 200 and s.meta("applied") == 200
+    finally:
+        s.close()
