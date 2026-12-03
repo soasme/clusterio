@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import queue as queue_module
 import random
 import threading
 import time
@@ -287,3 +288,53 @@ def test_no_acknowledged_append_is_lost_or_doubled_under_faults(tmp_path: Path, 
     assert len(final) == len(set(final)), "an append was applied twice"
     assert acknowledged <= set(final), f"lost acknowledged appends: {sorted(acknowledged - set(final))[:10]}"
     assert set(final) <= attempted
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_a_queue_hands_no_item_out_twice_under_faults(tmp_path: Path, seed: int) -> None:
+    h = Harness(tmp_path, 200 + seed)
+    put: set[int] = set()
+    got: list[int] = []
+    failed_gets = 0
+    lock = threading.Lock()
+    values = itertools.count()
+
+    def op(node: Cluster, rng: random.Random, i: int) -> None:
+        nonlocal failed_gets
+        q = node.queue("jobs")
+        if i % 2:
+            with lock:
+                v = next(values)
+            try:
+                q.put(v)
+            except (Unavailable, RuntimeError):
+                return
+            with lock:
+                put.add(v)
+        else:
+            try:
+                item = q.get(timeout=0.2)
+            except queue_module.Empty:
+                return
+            except (Unavailable, RuntimeError):
+                with lock:
+                    failed_gets += 1
+                return
+            with lock:
+                got.append(item)
+
+    try:
+        run_clients(h, 6.0, op)
+        converge(h)
+        q = next(n for n in (h.node(x) for x in NAMES) if n is not None).queue("jobs")
+        while True:
+            try:
+                got.append(q.get_nowait())
+            except queue_module.Empty:
+                break
+    finally:
+        h.close()
+    assert len(put) > 50 and len(got) > 20
+    assert len(got) == len(set(got)), "an item was got twice"
+    missing = put - set(got)
+    assert len(missing) <= failed_gets, f"{len(missing)} items lost, but only {failed_gets} gets failed"
