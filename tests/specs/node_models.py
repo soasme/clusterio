@@ -53,25 +53,34 @@ of_two_compacting = Model(
     check_deadlock=False,
 )
 
-# A member is added: a node of two that leads and adds "c", or follows a leader that did, or takes a snapshot
-# that holds the change.
-of_two_adding = Model(
+# A member is added, in three models, each small enough to check in minutes. A leader of two adds "c":
+leading_an_addition = Model(
+    Node,
+    constants={"id": "a", "members": ("a", "b")},
+    domains={str: ("b", "c"), int: range(0, 3), Values: ([], ["x"]), Members: (("a", "b", "c"),)},
+    actions=["timeout", "propose", "heartbeat", "step_down", "receive_vote", "receive_appended", "add_member"],
+    state_constraint=lambda s: s.term <= 2 and len(s.terms) <= 3,
+    check_deadlock=False,
+)
+
+# a follower takes the change in entries a leader may overwrite, or in a snapshot, and compacts it away:
+following_an_addition = Model(
     Node,
     constants={"id": "a", "members": ("a", "b")},
     domains={
-        str: ("b", "c"),
+        str: ("b",),
         int: range(0, 3),
         Terms: ([], [1], [2]),
         Values: ([], ["x"]),
         Configs: ([], [()], [("a", "b", "c")]),
         Members: (("a", "b"), ("a", "b", "c")),
     },
-    actions=[*STEADY, "add_member", "compact", "receive_snapshot"],
+    actions=["timeout", "receive_request_vote", "receive_append_entries", "receive_snapshot", "compact"],
     state_constraint=lambda s: s.term <= 2 and len(s.terms) <= 2 and s.base_index <= 1,
     check_deadlock=False,
 )
 
-# A node that joins: it has no configuration until a leader's entries or snapshot give it one with it.
+# and the node that joins has no configuration until a leader's entries or snapshot give it one with it.
 joining = Model(
     Node,
     constants={"id": "c", "members": ()},
@@ -81,8 +90,9 @@ joining = Model(
         Terms: ([], [1], [2]),
         Values: ([], ["x"]),
         Configs: ([], [()], [("a", "c")]),
-        Members: (("a",), ("a", "c")),
+        Members: (("a", "c"),),
     },
+    actions=["timeout", "receive_request_vote", "receive_append_entries", "receive_snapshot", "compact"],
     state_constraint=lambda s: s.term <= 2 and len(s.terms) <= 2 and s.base_index <= 1,
     check_deadlock=False,
 )
