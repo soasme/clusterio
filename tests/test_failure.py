@@ -13,6 +13,7 @@ from __future__ import annotations
 import socket
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -305,3 +306,54 @@ def test_a_node_that_cannot_open_its_data_raises_and_leaves_nothing_behind(tmp_p
             assert not [w for w in caught if issubclass(w.category, ResourceWarning)], [str(w.message) for w in caught]
     finally:
         os.chmod(tmp_path / "read-only", 0o700)
+
+
+@pytest.mark.parametrize("size", [1, 3])
+def test_closing_a_node_under_load_ends_every_call_at_once(tmp_path: Path, size: int) -> None:
+    import collections
+
+    from clusterio import Unavailable
+
+    if size == 1:
+        target, closing = Cluster(data=tmp_path), None
+    else:
+        closing = Nodes(tmp_path)
+        target = closing.nodes[closing.follower()]
+    outcomes: collections.Counter[str] = collections.Counter()
+    guard = threading.Lock()
+
+    def worker(k: int) -> None:
+        for i in range(100_000):
+            try:
+                if i % 4 == 0:
+                    target.dict("d")[str(k)] = i
+                elif i % 4 == 1:
+                    target.list("l").append(i)
+                elif i % 4 == 2:
+                    target.queue("q").put(i)
+                else:
+                    target.event(f"e{k}").wait(0.01)
+                outcome = "ok"
+            except (RuntimeError, Unavailable) as e:
+                outcome = type(e).__name__
+            except Exception as e:  # noqa: BLE001  # anything else is a failure, reported below
+                outcome = f"unexpected {e!r}"
+            with guard:
+                outcomes[outcome] += 1
+            if outcome != "ok":
+                return
+
+    threads = [threading.Thread(target=worker, args=(k,), daemon=True) for k in range(20)]
+    for t in threads:
+        t.start()
+    time.sleep(0.3)
+    started = time.monotonic()
+    if closing is None:
+        target.close()
+    else:
+        closing.close()
+    for t in threads:
+        t.join(10)
+    assert not any(t.is_alive() for t in threads)
+    assert time.monotonic() - started < 5
+    assert outcomes["ok"] > 0 and set(outcomes) <= {"ok", "RuntimeError", "Unavailable"}, outcomes
