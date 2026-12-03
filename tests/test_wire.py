@@ -21,7 +21,7 @@ from test_cluster import Nodes, free_ports
 
 from clusterio import Cluster, Unavailable, raft
 from clusterio.replica import FIELDS, Replica
-from clusterio.store import Store
+from clusterio.store import Store, config_of
 
 NODE = Clauses(raft.Node)
 NAMES = ["a", "b", "c"]
@@ -80,7 +80,29 @@ def message(rng: random.Random, well_typed: bool) -> dict[str, Any]:
     return m
 
 
-def plausible_append_entries(rng: random.Random, node: Replica) -> dict[str, Any]:
+def member_entry(op: Any) -> str:
+    return json.dumps({"id": None, "now": 1, "op": op})
+
+
+ADDRESSES = {name: f"127.0.0.1:{9000 + k}" for k, name in enumerate("abcde")}
+# Entries that change the members, well formed or not: a follower takes what its leader sends, whatever it names.
+CONFIGS = [
+    member_entry(["members", {n: ADDRESSES[n] for n in "abcd"}]),
+    member_entry(["members", {n: ADDRESSES[n] for n in "abcde"}]),
+    member_entry(["members", {n: ADDRESSES[n] for n in "ab"}]),
+    member_entry(["members", {"d": ADDRESSES["d"]}]),  # one without this node
+    member_entry(["members", {}]),
+    member_entry(["members", {"d": ""}]),
+    member_entry(["members", {"": "x"}]),
+    member_entry(["members", ["d"]]),
+    member_entry(["members", json.dumps({n: ADDRESSES[n] for n in "abcd"})]),
+    member_entry(["members"]),
+    member_entry(["members", {"d": ADDRESSES["d"]}, "extra"]),
+    '{"members": broken',
+]
+
+
+def plausible_append_entries(rng: random.Random, node: Replica, values: Any = "xyz") -> dict[str, Any]:
     """An append-entries message that could have come from a leader: it fits the node's log more often than not."""
     term = node.term + rng.choice([-1, 0, 0, 1, 2])
     prev = rng.randrange(len(node.log) + 2)
@@ -97,7 +119,7 @@ def plausible_append_entries(rng: random.Random, node: Replica) -> dict[str, Any
         "prev_log_term": prev_term,
         "leader_commit": rng.randrange(len(node.log) + 4),
         "entry_terms": terms,
-        "entry_values": [rng.choice("xyz") for _ in terms],
+        "entry_values": [rng.choice(values) for _ in terms],
     }
 
 
@@ -117,6 +139,42 @@ def test_any_message_leaves_the_node_whole(make: Any, seed: int) -> None:
         else:
             assert node.node == before, m
         assert node.store.entries() == node.log
+
+
+def newest_members(log: list[tuple[int, str]]) -> tuple[str, ...]:
+    """The members the newest configuration in ``log`` names, found by scanning it all: what the node keeps."""
+    for _, value in reversed(log):
+        config = config_of(value)
+        if config is not None:
+            return tuple(sorted(config))
+    return tuple(NAMES)
+
+
+@pytest.mark.parametrize("make", [leader_with_a_log, follower_with_a_log])
+@pytest.mark.parametrize("seed", range(20))
+def test_any_message_with_changes_of_members_leaves_the_node_whole(make: Any, seed: int) -> None:
+    """Entries that change the members, well formed or not, kept or overwritten: the node's members follow the log."""
+    rng = random.Random(seed)
+    node = make()
+    values = [*"xyz", *CONFIGS]
+    now = 0.0
+    for _ in range(300):
+        if rng.random() < 0.6:
+            m = plausible_append_entries(rng, node, values)
+        else:
+            m = message(rng, well_typed=rng.random() < 0.8)
+        before = snapshot(node.node)
+        accepted = node.accepts(m)
+        node.receive(m)
+        if accepted:
+            NODE.check(before, node.node)
+        else:
+            assert node.node == before, m
+        assert node.store.entries() == node.log
+        assert tuple(sorted(node.members)) == newest_members(node.log)
+        if node.id not in node.members and node.role != "leader":
+            now += 1.0
+            assert node.tick(now) == [] and node.role != "candidate"  # a node out of its configuration never stands
 
 
 def test_a_message_that_contradicts_the_committed_log_is_refused(caplog: pytest.LogCaptureFixture) -> None:
