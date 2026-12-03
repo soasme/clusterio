@@ -160,3 +160,64 @@ def test_an_entry_is_a_configuration_only_if_well_formed() -> None:
         '{"id": null, "now": 0, "op": ["members", {"a": "h:1"}]',
     ):
         assert config_of(not_one) is None, not_one
+
+
+def test_a_joining_transport_takes_the_first_cluster_name_it_hears_and_refuses_others() -> None:
+    import asyncio
+
+    from clusterio import net
+
+    pa, pb, pc = free_ports(3)
+    got: list[dict] = []
+    adopted: list[str] = []
+    addresses = {"a": f"127.0.0.1:{pa}", "b": f"127.0.0.1:{pb}", "c": f"127.0.0.1:{pc}"}
+    joiner = net.Transport("c", addresses, got.append, None, adopted.append)
+    member = net.Transport("a", addresses, lambda m: None, "the-cluster")
+    stranger = net.Transport("b", addresses, lambda m: None, "another")
+
+    async def go() -> None:
+        await joiner.start()
+        await member.start()
+        await stranger.start()
+        joiner.send({"type": "appended", "dest": "a"})  # it knows no cluster yet: dropped, not sent unnamed
+        assert joiner.queued["a"] == 0
+        member.send({"type": "append_entries", "source": "a", "dest": "c"})
+        for _ in range(200):
+            if got:
+                break
+            await asyncio.sleep(0.01)
+        stranger.send({"type": "append_entries", "source": "b", "dest": "c"})
+        await asyncio.sleep(0.2)
+        for t in (joiner, member, stranger):
+            await t.stop()
+
+    asyncio.run(go())
+    assert adopted == ["the-cluster"] and joiner.cluster == "the-cluster"
+    assert [m["source"] for m in got] == ["a"]  # the other cluster's frame was refused
+
+
+def test_a_transport_sends_to_a_member_added_while_it_runs() -> None:
+    import asyncio
+
+    from clusterio import net
+
+    pa, pd = free_ports(2)
+    got: list[dict] = []
+    a = net.Transport("a", {"a": f"127.0.0.1:{pa}"}, lambda m: None, "x")
+    d = net.Transport("d", {"d": f"127.0.0.1:{pd}"}, got.append, "x")
+
+    async def go() -> None:
+        await a.start()
+        await d.start()
+        a.send({"type": "append_entries", "source": "a", "dest": "d"})  # not known yet: dropped
+        a.add("d", f"127.0.0.1:{pd}")
+        a.send({"type": "append_entries", "source": "a", "dest": "d", "n": 2})
+        for _ in range(200):
+            if got:
+                break
+            await asyncio.sleep(0.01)
+        await a.stop()
+        await d.stop()
+
+    asyncio.run(go())
+    assert [m.get("n") for m in got] == [2]

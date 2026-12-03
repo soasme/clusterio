@@ -586,7 +586,7 @@ class Node:
             return []
         self.votes = self.votes | {source}
         config = current(self.members, self.config)
-        if not is_quorum(len([v for v in self.votes if v in config]), len(config)):
+        if not is_quorum(len({v for v in self.votes if v in config}), len(config)):
             return []  # a vote counts only from a member of the configuration
         peers = others(self.id, config)
         # Become leader, and append a no-op of this term to commit the earlier terms' entries.
@@ -1030,7 +1030,7 @@ class RaftSpec(Protocol):
         self, i: int
     ) -> Annotated[
         None,
-        Requires(lambda s, i: i in model_config(s.first, s.log[i]) and s.role[i] != "leader"),
+        Requires(lambda s, i: i in servers(s.n) and i in model_config(s.first, s.log[i]) and s.role[i] != "leader"),
         Action(
             lambda s, i: (
                 prime(s.current_term) == {**s.current_term, i: s.current_term[i] + 1}

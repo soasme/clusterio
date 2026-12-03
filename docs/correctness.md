@@ -65,6 +65,14 @@ others, and two clauses are about them: a snapshot only grows, and no step
 changes an entry the node counted committed, whether it keeps it in its log
 or in its snapshot.
 
+Members are entries too. `configs` says, for each entry, the members it
+names, and the node keeps the newest in `config`; a clause checks it is
+what scanning the log would give, so no step need scan it. Two more say
+that only a member stands for election, and that a leader's configuration
+changes only by one member more, once its last change is committed and it
+has committed an entry of its own term. A joining node, with no
+configuration at all, is a model of its own.
+
 ## 2. A cluster is model-checked against Raft's safety properties
 
 Raft's decisions are pure functions over integers at the top of
@@ -104,6 +112,13 @@ own entries after the snapshot's last if it holds that entry. The model
 keeps whole logs, so the properties still speak of every entry, and a
 snapshot replaces a prefix.
 
+A model may also start with fewer servers than it has: an entry adds one,
+and each server counts votes and replicas among the servers of the newest
+configuration in its log. `growing` starts with server 1 alone, which may
+add 2 and then 3. It is the smallest cluster where the rules on changes
+matter: let a leader add a server before the last addition commits, and
+{1} and {2, 3} are both majorities of configurations the servers use.
+
 | Model | Bounds | States | Run by |
 | --- | --- | --- | --- |
 | `two_servers` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 8 messages | 1,085,393 | `make spec`, on every change |
@@ -129,6 +144,12 @@ message. After healing, each node's state must be what applying the
 committed entries in order gives, whether it applied them or took a
 snapshot.
 
+Another 160 runs add members as they go: nodes that start outside the
+cluster, and a member that proposes to add one from what it knows, which a
+leader refuses unless it is one member more and the last change is
+committed. Some of them compact the log too, so new members come by
+snapshot.
+
 Then it heals the network and checks that the cluster commits again. A
 scripted test reproduces the paper's Figure 8, where a leader must not
 commit an earlier term's entry by counting replicas.
@@ -144,7 +165,10 @@ entry, forget a vote given, truncate a log's terms but not its values,
 follow a leader of an older term, back up one entry at a time after a
 rejection, forget the term of the last entry compacted, skip entries past a
 snapshot, keep a log that conflicts with a snapshot, take a snapshot
-without counting it committed. `make mutants` fails unless the simulation
+without counting it committed, change members again before the last change
+commits or before an entry of the leader's term does, count the votes of
+servers that are not members, keep a configuration a leader overwrote, lose
+a snapshot's configuration. `make mutants` fails unless the simulation
 or Tanny catches every one. The fault tests of the next section, alone, catch nine of the first
 twelve; the three they miss need exact interleavings that the simulation
 and the model checker find.

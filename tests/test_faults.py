@@ -57,8 +57,9 @@ def reg_cas(key: str, expected: Any, new: int) -> bool:
 class Network:
     """Which messages get through, decided per message: partitions, loss, delay and repetition."""
 
-    def __init__(self, rng: random.Random):
+    def __init__(self, rng: random.Random, names: list[str]):
         self.rng = rng
+        self.names = names
         self.lock = threading.Lock()
         self.cut: set[tuple[str, str]] = set()
         self.loss = 0.0
@@ -86,11 +87,11 @@ class Network:
 
     def partition(self, side: set[str]) -> None:
         with self.lock:
-            self.cut = {(a, b) for a in NAMES for b in NAMES if (a in side) != (b in side)}
+            self.cut = {(a, b) for a in self.names for b in self.names if (a in side) != (b in side)}
 
     def isolate(self, name: str) -> None:
         with self.lock:
-            self.cut |= {(name, b) for b in NAMES} | {(b, name) for b in NAMES}
+            self.cut |= {(name, b) for b in self.names} | {(b, name) for b in self.names}
 
     def heal(self) -> None:
         with self.lock:
@@ -99,19 +100,26 @@ class Network:
 
 
 class Harness:
-    def __init__(self, tmp: Path, seed: int):
+    def __init__(self, tmp: Path, seed: int, joining: tuple[str, ...] = ()):
+        """Nodes a, b and c, and ``joining`` nodes started to join, which a test may add."""
         self.tmp = tmp
         self.rng = random.Random(seed)
-        self.peers = {n: f"127.0.0.1:{p}" for n, p in zip(NAMES, free_ports(len(NAMES)), strict=True)}
-        self.net = Network(random.Random(seed + 1))
-        self.nodes: dict[str, Cluster | None] = dict.fromkeys(NAMES)
+        self.names = [*NAMES, *joining]
+        self.joining = joining
+        self.peers = {n: f"127.0.0.1:{p}" for n, p in zip(self.names, free_ports(len(self.names)), strict=True)}
+        self.net = Network(random.Random(seed + 1), self.names)
+        self.nodes: dict[str, Cluster | None] = dict.fromkeys(self.names)
         self.guard = threading.Lock()
-        for name in NAMES:
+        for name in self.names:
             self.start(name)
         self.stop = threading.Event()
 
     def start(self, name: str) -> None:
-        node = Cluster(node=name, peers=self.peers, data=self.tmp / name, timeout=1.0)
+        if name in self.joining:  # it knows every node; the first members know only each other
+            node = Cluster(node=name, peers=self.peers, data=self.tmp / name, timeout=1.0, join=True)
+        else:
+            first = {n: self.peers[n] for n in NAMES}
+            node = Cluster(node=name, peers=first, data=self.tmp / name, timeout=1.0)
         self.net.wrap(node)
         with self.guard:
             self.nodes[name] = node
@@ -134,15 +142,15 @@ class Harness:
         while not self.stop.wait(self.rng.uniform(0.2, 0.6)):
             fault = self.rng.choice(["partition", "isolate", "crash", "flaky", "heal", "heal"])
             if fault == "partition":
-                self.net.partition({self.rng.choice(NAMES)})
+                self.net.partition({self.rng.choice(self.names)})
             elif fault == "isolate":
-                self.net.isolate(self.rng.choice(NAMES))
+                self.net.isolate(self.rng.choice(self.names))
             elif fault == "crash":
-                down = [n for n in NAMES if self.node(n) is None]
+                down = [n for n in self.names if self.node(n) is None]
                 if down:
                     self.start(down[0])
                 else:
-                    self.crash(self.rng.choice(NAMES))
+                    self.crash(self.rng.choice(self.names))
             elif fault == "flaky":
                 with self.net.lock:
                     self.net.loss, self.net.delay, self.net.repeat = 0.2, 0.03, 0.2
@@ -152,12 +160,12 @@ class Harness:
     def heal(self) -> None:
         self.stop.set()
         self.net.heal()
-        for name in NAMES:
+        for name in self.names:
             if self.node(name) is None:
                 self.start(name)
 
     def close(self) -> None:
-        for name in NAMES:
+        for name in self.names:
             node = self.node(name)
             if node is not None:
                 node.close()
@@ -208,7 +216,7 @@ def describe(nodes: list[Cluster]) -> str:
 
 def converge(h: Harness) -> None:
     """After healing, every node has the same state."""
-    nodes = [n for n in (h.node(x) for x in NAMES) if n is not None]
+    nodes = [n for n in (h.node(x) for x in h.names) if n is not None]
     marker = f"done-{time.monotonic()}"
     deadline = time.monotonic() + 30
     while True:
@@ -272,6 +280,66 @@ def test_register_is_linearizable_under_faults(
     assert completed > 50, f"only {completed} of {total} operations completed"
     for key, ops in history.items():
         assert linearizable(ops), f"{key}: not linearizable"
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["log", "compacting"])
+@pytest.mark.parametrize("seed", range(2))
+def test_members_added_under_faults_keep_every_acknowledged_append(
+    tmp_path: Path, seed: int, compact: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """d and e are added, one after the other, while clients append and the nemesis partitions and crashes."""
+    compacting(monkeypatch, compact)
+    h = Harness(tmp_path, 300 + seed, joining=("d", "e"))
+    acknowledged: set[int] = set()
+    lock = threading.Lock()
+    values = itertools.count()
+    added: list[str] = []
+
+    def op(node: Cluster, rng: random.Random, _: int) -> None:
+        with lock:
+            v = next(values)
+        try:
+            node.list("set").append(v)
+        except (Unavailable, RuntimeError):
+            return
+        with lock:
+            acknowledged.add(v)
+
+    def add() -> None:
+        """From whichever first member is up, as an operator would, until each change is applied there."""
+        rng = random.Random(seed)
+        deadline = time.monotonic() + 60
+        for name in h.joining:
+            while time.monotonic() < deadline:
+                node = h.node(rng.choice(NAMES))
+                try:
+                    if node is not None:
+                        node.add_member(name, h.peers[name])
+                        break
+                except (Unavailable, RuntimeError):
+                    pass
+                time.sleep(0.05)
+            else:
+                return
+            added.append(name)
+
+    adder = threading.Thread(target=add)
+    adder.start()
+    try:
+        run_clients(h, 6.0, op)
+        adder.join(60)
+        assert added == ["d", "e"]
+        converge(h)
+        nodes = [n for n in (h.node(x) for x in h.names) if n is not None]
+        assert all(n.status()["members"] == h.names for n in nodes)
+        final = list(nodes[0].list("set"))
+    finally:
+        h.stop.set()
+        adder.join(60)
+        h.close()
+    assert len(acknowledged) > 50
+    assert len(final) == len(set(final)), "an append was applied twice"
+    assert acknowledged <= set(final), f"lost acknowledged appends: {sorted(acknowledged - set(final))[:10]}"
 
 
 @pytest.mark.parametrize("seed", range(3))

@@ -100,7 +100,7 @@ MUTANTS = {
         "    return model_term_at(log, commit_index) == term",
     ),
     "count the votes of servers that are not members": (
-        "        if not is_quorum(len([v for v in self.votes if v in config]), len(config)):",
+        "        if not is_quorum(len({v for v in self.votes if v in config}), len(config)):",
         "        if not is_quorum(len(self.votes), len(config)):",
     ),
     "a follower keeps a configuration a leader overwrote": (
