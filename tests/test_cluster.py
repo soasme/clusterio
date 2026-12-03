@@ -253,6 +253,18 @@ def test_clusterio_run_with_options_and_a_file(tmp_path: Path) -> None:
         assert c.dict("d")["k"] == 1
 
 
+def test_clusterio_run_refuses_a_file_named_as_an_imported_module(tmp_path: Path) -> None:
+    (tmp_path / "queue.py").write_text("def main():\n    pass\n")
+    done = subprocess.run(
+        [sys.executable, "-m", "clusterio.cli", "run", str(tmp_path / "queue.py"), "--data", str(tmp_path / "d")],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode != 0
+    assert "has the name of the module 'queue'" in done.stderr
+
+
 def test_wait_for_wakes_when_another_node_writes(nodes: Nodes) -> None:
     writer, reader = list(nodes.nodes.values())[:2]
     woke: list[float] = []

@@ -18,6 +18,7 @@ from . import cluster
 def load(app: str) -> Callable[[], Any]:
     """``module:function`` or ``path/to/file.py:function``; the function defaults to ``main``."""
     target, _, name = app.partition(":")
+    path = None
     if target.endswith(".py"):
         path = Path(target).resolve()
         sys.path.insert(0, str(path.parent))
@@ -25,6 +26,10 @@ def load(app: str) -> Callable[[], Any]:
     else:
         sys.path.insert(0, os.getcwd())
     module = importlib.import_module(target)
+    if path is not None and Path(getattr(module, "__file__", "") or "").resolve() != path:
+        raise SystemExit(
+            f"clusterio: {path.name} has the name of the module {target!r}, which is imported instead; rename it"
+        )
     fn = getattr(module, name or "main", None)
     if not callable(fn):
         raise SystemExit(f"clusterio: {target} has no function {name or 'main'!r}")
