@@ -94,9 +94,9 @@ which term.
 
 | Model | Bounds | States | Run by |
 | --- | --- | --- | --- |
-| `two_servers` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 8 messages | 1,086,247 | `make spec`, on every change |
+| `two_servers` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 8 messages | 1,085,393 | `make spec`, on every change |
 | `three_servers` | 3 servers, terms ≤ 2, logs ≤ 1 entry, ≤ 8 messages | 772,417 | `make spec-deep`, before a release |
-| `two_servers_ten_messages` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 10 messages | 15,414,099 | `make spec-deep` |
+| `two_servers_ten_messages` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 10 messages | 15,420,471 | `make spec-deep` |
 
 ## 3. Running nodes are checked against the same clauses
 
