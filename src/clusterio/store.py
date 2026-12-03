@@ -40,10 +40,15 @@ def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, isolation_level=None, check_same_thread=False)
     else:
         conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=FULL")
-        conn.executescript(SCHEMA)
-    conn.execute("PRAGMA busy_timeout=5000")
+    try:
+        if not readonly:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.executescript(SCHEMA)
+        conn.execute("PRAGMA busy_timeout=5000")
+    except BaseException:  # not a database, or not writable: close it rather than leave it to the collector
+        conn.close()
+        raise
     return conn
 
 

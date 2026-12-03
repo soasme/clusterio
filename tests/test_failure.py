@@ -285,27 +285,49 @@ def test_a_nodes_data_serves_only_that_node_of_that_cluster(tmp_path: Path) -> N
 
 
 def test_a_node_that_cannot_open_its_data_raises_and_leaves_nothing_behind(tmp_path: Path) -> None:
-    import gc
+    """Run alone, in a process of its own, so what other tests left to the collector is not counted."""
     import os
-    import warnings
+    import subprocess
 
     (tmp_path / "a file").write_text("x")
     (tmp_path / "garbage").mkdir()
     (tmp_path / "garbage" / "clusterio.db").write_bytes(b"not a database" * 100)
     (tmp_path / "read-only").mkdir()
     os.chmod(tmp_path / "read-only", 0o500)
+    script = (
+        "import gc, sys, threading\n"
+        "from clusterio import Cluster\n"
+        "for data in sys.argv[1:]:\n"
+        "    try:\n"
+        "        Cluster(data=data)\n"
+        "    except Exception as e:\n"
+        "        print(type(e).__name__)\n"
+        "    else:\n"
+        "        raise SystemExit('started on ' + data)\n"
+        "gc.collect()\n"
+        "assert threading.active_count() == 1, threading.enumerate()\n"
+    )
     try:
-        for data, error in [("a file", OSError), ("garbage", Exception), ("read-only", Exception)]:
-            before = threading.active_count()
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                with pytest.raises(error):
-                    Cluster(data=tmp_path / data)
-                gc.collect()
-            eventually(lambda before=before: threading.active_count() <= before)
-            assert not [w for w in caught if issubclass(w.category, ResourceWarning)], [str(w.message) for w in caught]
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-X",
+                "dev",
+                "-W",
+                "always::ResourceWarning",
+                "-c",
+                script,
+                *(str(tmp_path / d) for d in ("a file", "garbage", "read-only")),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
     finally:
         os.chmod(tmp_path / "read-only", 0o700)
+    assert done.returncode == 0, done.stderr
+    assert len(done.stdout.split()) == 3
+    assert "ResourceWarning" not in done.stderr and "unclosed" not in done.stderr, done.stderr
 
 
 @pytest.mark.parametrize("size", [1, 3])
@@ -376,3 +398,37 @@ def test_a_nodes_data_serves_one_running_node_at_a_time(tmp_path: Path) -> None:
     first.close()
     with Cluster(data=tmp_path) as again:  # free once the first has closed
         assert again.dict("d")["k"] == 1
+
+
+def test_a_closed_node_leaves_no_connection_open(tmp_path: Path) -> None:
+    """Reads from many threads take connections; closing the node closes every one, in use or not."""
+    import subprocess
+
+    script = (
+        "import gc, sys, threading\n"
+        "from clusterio import Cluster\n"
+        "c = Cluster(data=sys.argv[1])\n"
+        "c.dict('d')['k'] = 1\n"
+        "def reads():\n"
+        "    for _ in range(200):\n"
+        "        try:\n"
+        "            c.dict('d').get('k')\n"
+        "        except RuntimeError:\n"
+        "            return\n"
+        "threads = [threading.Thread(target=reads) for _ in range(8)]\n"
+        "for t in threads:\n"
+        "    t.start()\n"
+        "c.close()\n"
+        "for t in threads:\n"
+        "    t.join()\n"
+        "del c, threads\n"
+        "gc.collect()\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-X", "dev", "-W", "always::ResourceWarning", "-c", script, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "unclosed" not in done.stderr and "ResourceWarning" not in done.stderr, done.stderr

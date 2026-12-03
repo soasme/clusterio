@@ -82,7 +82,9 @@ class Cluster:
         self._seq = itertools.count()
         # Writes not applied yet: entry, future, when to send again, and the term this node appended it in as leader.
         self._pending: dict[str, tuple[str, concurrent.futures.Future[Any], float, int | None]] = {}
-        self._readers = threading.local()
+        # Read-only connections not in use; a read takes one or opens one, and gives it back, or closes it if the
+        # node closed meanwhile, so no connection is closed while another thread reads with it.
+        self._readers: builtins.list[sqlite3.Connection] = []
         self._halted = False  # stopped applying the log: it still stores and votes
         self._failed = False  # stopped taking part in Raft at all, after a failed step
         self._closed = False
@@ -228,9 +230,12 @@ class Cluster:
             self._loop.call_soon_threadsafe(self._farewell)
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join()
-        self._closed = True
         with self._writes_lock:
+            self._closed = True
             writes, self._writes = self._writes, builtins.set()
+            readers, self._readers = self._readers, []
+        for conn in readers:  # those not in use; one in use is closed by its reader as it gives it back
+            conn.close()
         for future in writes:
             if not future.done():
                 future.set_exception(RuntimeError(f"node {self.node} is closed"))
@@ -264,10 +269,18 @@ class Cluster:
             return query(current[0], *args)
         if self._closed:
             raise RuntimeError(f"node {self.node} is closed")
-        conn = getattr(self._readers, "conn", None)
+        with self._writes_lock:
+            conn = self._readers.pop() if self._readers else None
         if conn is None:
-            conn = self._readers.conn = store.connect(self.path, readonly=True)
-        return query(conn, *args)
+            conn = store.connect(self.path, readonly=True)
+        try:
+            return query(conn, *args)
+        finally:
+            with self._writes_lock:
+                if self._closed:
+                    conn.close()
+                else:
+                    self._readers.append(conn)
 
     def write(self, op: str, *args: Any) -> Any:
         """Append an operation to the log and wait until this node applies it."""
