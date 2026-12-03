@@ -316,6 +316,14 @@ def snapshot_agrees(
             for k in range(max(s.base_index, prime(s.base_index)) + 1, s.commit_index + 1)
         )
     ),
+    # A candidate becomes leader by the votes of a majority of its configuration, counting no one else's.
+    leaders_are_elected_by_a_majority_of_members=ActionInvariant(
+        lambda s: implies(
+            s.role != "leader" and prime(s.role) == "leader",
+            2 * len({v for v in prime(s.votes) if v in current(prime(s.members), prime(s.config))})
+            > len(current(prime(s.members), prime(s.config))),
+        )
+    ),
     # A leader's configuration changes only by one member more, and only once its last change is committed.
     leaders_add_one_member_at_a_time=ActionInvariant(
         lambda s: implies(

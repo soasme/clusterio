@@ -67,11 +67,15 @@ or in its snapshot.
 
 Members are entries too. `configs` says, for each entry, the members it
 names, and the node keeps the newest in `config`; a clause checks it is
-what scanning the log would give, so no step need scan it. Two more say
-that only a member stands for election, and that a leader's configuration
-changes only by one member more, once its last change is committed and it
-has committed an entry of its own term. A joining node, with no
-configuration at all, is a model of its own.
+what scanning the log would give, so no step need scan it. Three more say
+that only a member stands for election, that a candidate leads by the
+votes of a majority of its configuration and of no one else, and that a
+leader's configuration changes only by one member more, once its last
+change is committed and it has committed an entry of its own term. These
+are written out, not checked by calling the functions the node runs, which
+would agree with any bug in them. Adding a member is three models: a
+leader adding one, a follower taking the change in entries or a snapshot,
+and a node joining with no configuration at all.
 
 ## 2. A cluster is model-checked against Raft's safety properties
 
