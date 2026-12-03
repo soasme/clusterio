@@ -17,4 +17,7 @@ def test_each_raft_mutant_has_its_code(name: str) -> None:
 def test_each_api_mutant_has_its_code(name: str) -> None:
     file, before, after, tests = api_mutants.MUTANTS[name]
     assert (api_mutants.SRC / file).read_text().count(before) == 1 and before != after
-    assert tests and all((api_mutants.SRC.parent.parent / t).exists() for t in tests)
+    root = api_mutants.SRC.parent.parent
+    for test in tests:
+        file, _, name = test.partition("::")
+        assert (root / file).exists() and (not name or f"def {name}(" in (root / file).read_text()), test

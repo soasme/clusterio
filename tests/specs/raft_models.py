@@ -19,8 +19,10 @@ two_servers = Model(
     check_deadlock=False,
 )
 
-# Adding members: server 1 alone at first, which may add 2 and then 3. Without the rules on changes, two
-# majorities of successive configurations need not overlap: {1} and {2, 3}.
+# Adding members: server 1 alone at first, which may add 2 and then 3, and the others receive the changes as
+# entries, or in snapshots. The five properties hold as the cluster grows. These bounds do not show what the
+# rules on changes prevent: with members only added, that takes five servers (majorities {2, 3} of a first
+# configuration of three, and {1, 4, 5} of one with two more), past what this model can check.
 growing = Model(
     RaftSpec,
     constants={"n": 3, "first": 1, "values": frozenset({1})},

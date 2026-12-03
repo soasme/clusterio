@@ -95,10 +95,6 @@ MUTANTS = {
         "        term_at(base_index, base_term, terms, commit_index) == term\n    )",
         "    return all(len(c) == 0 for c in configs[commit_index - base_index :])",
     ),
-    "the model changes members again before the last change commits": (
-        "    return all(e[1] < ADD for e in log[commit_index:]) and model_term_at(log, commit_index) == term",
-        "    return model_term_at(log, commit_index) == term",
-    ),
     "count the votes of servers that are not members": (
         "        if not is_quorum(len({v for v in self.votes if v in config}), len(config)):",
         "        if not is_quorum(len(self.votes), len(config)):",

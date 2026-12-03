@@ -115,9 +115,12 @@ snapshot replaces a prefix.
 A model may also start with fewer servers than it has: an entry adds one,
 and each server counts votes and replicas among the servers of the newest
 configuration in its log. `growing` starts with server 1 alone, which may
-add 2 and then 3. It is the smallest cluster where the rules on changes
-matter: let a leader add a server before the last addition commits, and
-{1} and {2, 3} are both majorities of configurations the servers use.
+add 2 and then 3, and checks the five properties as the cluster grows. It
+does not show what the rules on changes prevent: with servers only added,
+two majorities that do not overlap take five servers ({2, 3} of a first
+configuration of three, and {1, 4, 5} of one with two servers more), past
+what the model checker can go. The rules themselves are clauses on the
+node, which the simulation below checks on every step.
 
 | Model | Bounds | States | Run by |
 | --- | --- | --- | --- |
