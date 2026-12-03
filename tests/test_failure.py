@@ -455,3 +455,31 @@ def test_a_read_in_flight_when_its_node_closes_returns_and_closes_its_connection
     assert c._readers == []  # and its connection was closed, not given back
     with pytest.raises(RuntimeError, match="closed"):
         c.dict("d")["k"]
+
+
+def test_a_node_on_data_that_is_not_a_database_raises_and_leaves_nothing_open(tmp_path: Path) -> None:
+    import subprocess
+
+    (tmp_path / "clusterio.db").write_bytes(b"not a database, but a file someone left here" * 100)
+    script = (
+        "import gc, os, sqlite3, sys\n"
+        "from clusterio import Cluster\n"
+        "try:\n"
+        "    Cluster(data=sys.argv[1])\n"
+        "except sqlite3.DatabaseError as e:\n"
+        "    print('raised', e)\n"
+        "gc.collect()\n"
+        "os.remove(os.path.join(sys.argv[1], 'clusterio.db'))\n"
+        "with Cluster(data=sys.argv[1]) as c:  # the data is free again: no lock left held\n"
+        "    c.dict('d')['k'] = 1\n"
+        "    print('started', c.dict('d')['k'])\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-X", "dev", "-W", "always::ResourceWarning", "-c", script, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["raised file is not a database", "started 1"], done.stdout
+    assert "unclosed" not in done.stderr and "ResourceWarning" not in done.stderr, done.stderr

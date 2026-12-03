@@ -142,6 +142,17 @@ def test_a_file_appears_whole_as_of_its_close(cluster: Cluster) -> None:
         f.write("more")
 
 
+def test_a_binary_file_closed_twice_appends_once(cluster: Cluster) -> None:
+    """In binary mode the caller holds the writer itself, with no text layer to absorb a second close."""
+    for _ in range(2):
+        f = cluster.open("log", "ab")
+        f.write(b"entry\n")
+        f.close()
+        f.close()
+    with cluster.open("log", "rb") as f:
+        assert f.read() == b"entry\nentry\n"
+
+
 def test_concurrent_appends_each_land_whole(tmp_path: Path) -> None:
     nodes = Nodes(tmp_path)
     try:
