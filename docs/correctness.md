@@ -160,7 +160,10 @@ exact.
 [`tests/test_wire.py`](../tests/test_wire.py) feeds a node random and
 malformed messages: each is either refused, leaving the node unchanged, or
 accepted, keeping every clause of `raft.Node`. Garbage on a real node's
-port, and nodes configured with other peers, are refused.
+port, and nodes configured with other peers, are refused. A malformed log
+entry is refused by the leader, and skipped alike by every node that finds
+one; no append-entries frame outgrows the network's limit, however large
+the entries.
 
 ## 6. The API is tested against Python
 
