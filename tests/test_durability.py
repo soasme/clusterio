@@ -150,3 +150,64 @@ def test_many_threads_on_every_node_count_exactly(tmp_path: Path) -> None:
             assert c.dict("counters")["hits"] == 24 * 40
     finally:
         nodes.close()
+
+
+MOVER = textwrap.dedent(
+    """
+    import itertools
+    import clusterio
+
+    @clusterio.transaction
+    def move(i):
+        accounts = clusterio.dict("accounts")
+        a, b = accounts.get("a", 1000), accounts.get("b", 0)
+        accounts["a"], accounts["b"] = a - 1, b + 1
+        clusterio.list("moves").append(i)
+
+    def main():
+        for i in itertools.count():
+            move(i)
+            with clusterio.open(f"f{i}", "w") as f:
+                f.write(str(i % 10) * 100_000)
+            print(i, flush=True)
+    """
+)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_a_transaction_and_a_file_are_whole_or_absent_after_sigkill(
+    tmp_path: Path, seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Killed between any two instructions, a process leaves each transaction and each file whole or not at all."""
+    (tmp_path / "mover.py").write_text(MOVER)
+    data = tmp_path / "data"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "clusterio.cli", "run", f"{tmp_path / 'mover.py'}:main"],
+        env={**os.environ, "CLUSTERIO_DATA": str(data)},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    assert proc.stdout is not None
+    acked = [int(proc.stdout.readline())]  # under way
+    time.sleep(random.Random(seed).uniform(0.05, 0.5))
+    proc.send_signal(signal.SIGKILL)
+    acked += [int(line) for line in proc.stdout.read().split()]
+    proc.wait()
+
+    monkeypatch.syspath_prepend(str(tmp_path))  # the transaction's code, for entries applied as the node restarts
+    monkeypatch.delitem(sys.modules, "mover", raising=False)
+    import mover  # noqa: F401  # registers it, as the app did
+
+    with Cluster(data=data) as c:
+        accounts, moves = dict(c.dict("accounts")), list(c.list("moves"))
+        assert accounts["a"] + accounts["b"] == 1000 and accounts["b"] == len(moves), (accounts, len(moves))
+        assert moves == list(range(len(moves)))  # each move once, in order, none lost in the middle
+        assert set(acked) <= set(moves)
+        files = c.listdir()
+        for name in files:
+            i = int(name[1:])
+            with c.open(name) as f:
+                assert f.read() == str(i % 10) * 100_000, f"{name} is not whole"
+        assert {f"f{i}" for i in acked} <= set(files)
+    assert len(acked) > 1
