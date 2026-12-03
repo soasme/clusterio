@@ -196,6 +196,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "            except ZeroDivisionError:",
         COORDINATION,
     ),
+    "a renewal that times out without a majority gives the lock up": (
+        "coordination.py",
+        "            except TimeoutError:  # unavailable for now",
+        "            except ZeroDivisionError:  # unavailable for now",
+        COORDINATION,
+    ),
     # asyncio.
     "a cancelled call is never undone": (
         "aio.py",

@@ -588,3 +588,34 @@ def test_argument_edges_are_as_their_builtin_namesakes(cluster: Cluster) -> None
     assert set(s) == builtin
     for other in ([1, 2], (1, 2), {1: None, 2: None}, "12", None):
         assert (s == other) == (builtin == other) and (s != other) == (builtin != other)
+
+
+def test_a_lock_outlives_an_outage_shorter_than_its_lease(tmp_path: Path) -> None:
+    """Renewals that time out without a majority are tried again, and the lock is still held once it is back."""
+    from test_cluster import eventually, free_ports
+
+    peers = {n: f"127.0.0.1:{p}" for n, p in zip("abc", free_ports(3), strict=True)}
+
+    def start(name: str) -> Cluster:
+        return Cluster(node=name, peers=peers, data=tmp_path / name, timeout=0.3)
+
+    nodes = {n: start(n) for n in "abc"}
+    try:
+        eventually(lambda: any(c.raft.role == "leader" for c in nodes.values()))
+        lock = nodes["a"].lock("held", ttl=9)  # renewed every 3 s
+        assert lock.acquire(timeout=5)
+        acquired, token = time.monotonic(), lock.token
+        nodes.pop("b").close()
+        nodes.pop("c").close()
+        time.sleep(3.5 - (time.monotonic() - acquired))  # the renewal at 3 s gives up after 0.3 s
+        nodes["b"], nodes["c"] = start("b"), start("c")  # back before the one at 6 s
+        eventually(lambda: all(c.leader is not None for c in nodes.values()))
+        other = nodes["b"].lock("held", ttl=9)
+        time.sleep(max(0.0, acquired + 9.5 - time.monotonic()))  # past when the first lease would lapse unrenewed
+        assert not other.acquire(blocking=False) and lock.locked() and lock.token == token
+        lock.release()  # still its own: a lapsed one raises ValueError here
+        assert other.acquire(timeout=5)
+        other.release()
+    finally:
+        for c in nodes.values():
+            c.close()
