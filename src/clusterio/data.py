@@ -261,6 +261,7 @@ def open_file(cluster: Getter, path: str, mode: str = "r", encoding: str | None 
         raise ValueError(f"invalid mode: {mode!r}; clusterio.open takes r, w or a, with or without b")
     if "b" in mode and encoding is not None:
         raise ValueError("binary mode doesn't take an encoding argument")
+    path = store.file_path(path)  # refused now, not when the file is closed
     raw: io.BytesIO = (
         io.BytesIO(_read(cluster, store.file_read, path)) if kind == "r" else _Writer(cluster, path, kind == "a")
     )

@@ -76,8 +76,16 @@ clusterio.remove("reports/today.txt")
 ```
 
 A file is written when it is closed: everything written to it becomes one
-write to the cluster. `listdir` lists the names directly under a directory,
-as `os.listdir` does; directories exist while they hold a file.
+write to the cluster, so every reader sees it whole. If that write raises,
+the file is closed all the same and nothing is written. `listdir` lists the
+names directly under a directory, as `os.listdir` does; directories exist
+while they hold a file.
+
+A path is names joined by `/`: relative, and none of them empty, `.` or
+`..`, so each file has one path. `"/a"`, `"a/"`, `"a//b"` and `"a/../b"`
+raise `ValueError`. As on a disk, a file cannot be under a file
+(`NotADirectoryError`) nor where a directory is (`IsADirectoryError`).
+`listdir` also takes `""` for the top, and a trailing `/`.
 
 ## Values
 

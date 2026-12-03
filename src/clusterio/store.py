@@ -189,7 +189,7 @@ class Store:
             raise  # Not the entry's outcome but this node's: stop rather than diverge.
         except (Exception, SystemExit) as e:  # what the entry does, the same on every node; not Ctrl-C
             self.conn.execute("ROLLBACK TO op")
-            return Applied(rid, error=(type(e).__module__, type(e).__qualname__, _jsonable(e.args)))
+            return Applied(rid, error=(type(e).__module__, type(e).__qualname__, _jsonable(_args(e))))
         finally:
             _applying.reset(token)
             self.conn.execute("RELEASE op")
@@ -233,6 +233,13 @@ _applying: contextvars.ContextVar[tuple[sqlite3.Connection, float] | None] = con
 
 def applying() -> tuple[sqlite3.Connection, float] | None:
     return _applying.get()
+
+
+def _args(e: BaseException) -> tuple[Any, ...]:
+    """What makes ``e`` again: its args, and an ``OSError``'s file name, which its args leave out."""
+    if isinstance(e, OSError) and e.filename is not None and len(e.args) == 2:
+        return (*e.args, e.filename)
+    return e.args
 
 
 def _jsonable(args: tuple[Any, ...]) -> list[Any]:
@@ -302,18 +309,47 @@ def list_get(conn: sqlite3.Connection, name: str, index: int) -> Any:
     return json.loads(conn.execute("SELECT value FROM lists WHERE name = ? AND pos = ?", (name, pos)).fetchone()[0])
 
 
+def file_path(path: object, directory: bool = False) -> str:
+    """``path`` if it names a file: names joined by ``/``, relative, none empty, ``.`` or ``..``.
+
+    With ``directory``, it may also be ``""``, the top, and end with ``/``.
+    """
+    if not isinstance(path, str):
+        raise TypeError(f"a clusterio path is a str, not {type(path).__name__}")
+    name = path[:-1] if directory and path.endswith("/") else path
+    if directory and name == "":
+        return ""
+    if name.startswith("/") or any(part in ("", ".", "..") for part in name.split("/")):
+        raise ValueError(f"{path!r} is not a clusterio path: names joined by '/', relative, none empty, '.' or '..'")
+    return name
+
+
+def _is_directory(conn: sqlite3.Connection, path: str) -> bool:
+    prefix = path + "/"
+    return (
+        conn.execute("SELECT 1 FROM files WHERE substr(path, 1, ?) = ? LIMIT 1", (len(prefix), prefix)).fetchone()
+        is not None
+    )
+
+
 def file_read(conn: sqlite3.Connection, path: str) -> bytes:
+    path = file_path(path)
     row = conn.execute("SELECT data FROM files WHERE path = ?", (path,)).fetchone()
     if row is None:
+        if _is_directory(conn, path):
+            raise IsADirectoryError(21, "Is a directory", path)
         raise FileNotFoundError(2, "No such file", path)
     return bytes(row[0])
 
 
 def file_names(conn: sqlite3.Connection, path: str) -> list[str]:
-    prefix = path.rstrip("/") + "/" if path.strip("/") else ""
+    path = file_path(path, directory=True)
+    prefix = path + "/" if path else ""
     rows = conn.execute("SELECT path FROM files WHERE substr(path, 1, ?) = ? ORDER BY path", (len(prefix), prefix))
     names = {p[len(prefix) :].split("/", 1)[0] for (p,) in rows}
     if prefix and not names:
+        if conn.execute("SELECT 1 FROM files WHERE path = ?", (path,)).fetchone():
+            raise NotADirectoryError(20, "Not a directory", path)
         raise FileNotFoundError(2, "No such directory", path)
     return sorted(names)
 
@@ -438,7 +474,20 @@ def list_sort(conn: sqlite3.Connection, name: str, reverse: bool) -> None:
 
 
 def file_write(conn: sqlite3.Connection, path: str, data: str, append: bool) -> None:
-    raw = base64.b64decode(data)
+    """Write a file, as ``open(path, "w" or "a")`` and ``close`` do: a file is not under a file, nor over one."""
+    path = file_path(path)
+    parts = path.split("/")
+    parents = ["/".join(parts[:k]) for k in range(1, len(parts))]
+    if (
+        parents
+        and conn.execute(
+            f"SELECT 1 FROM files WHERE path IN ({','.join('?' * len(parents))}) LIMIT 1", parents
+        ).fetchone()
+    ):
+        raise NotADirectoryError(20, "Not a directory", path)
+    if _is_directory(conn, path):
+        raise IsADirectoryError(21, "Is a directory", path)
+    raw = base64.b64decode(data, validate=True)
     if append:
         row = conn.execute("SELECT data FROM files WHERE path = ?", (path,)).fetchone()
         raw = (bytes(row[0]) if row else b"") + raw
@@ -446,7 +495,10 @@ def file_write(conn: sqlite3.Connection, path: str, data: str, append: bool) -> 
 
 
 def file_remove(conn: sqlite3.Connection, path: str) -> None:
+    path = file_path(path)
     if conn.execute("DELETE FROM files WHERE path = ?", (path,)).rowcount == 0:
+        if _is_directory(conn, path):
+            raise IsADirectoryError(21, "Is a directory", path)
         raise FileNotFoundError(2, "No such file", path)
 
 
