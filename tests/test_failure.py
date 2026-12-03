@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import socket
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -227,3 +228,32 @@ def test_the_nodes_own_thread_cannot_wait_on_the_node(tmp_path: Path) -> None:
         assert len(raised) == 4 and all("own thread" in str(e) for e in raised[:3])
         c.dict("d")["k"] = 2
         assert c.dict("d")["k"] == 2
+
+
+def stack_depth(key: str) -> None:
+    """Record how deep the stack is where this transaction runs: a node-dependent value, on purpose."""
+    frame, depth = sys._getframe(), 0
+    while frame is not None:
+        frame, depth = frame.f_back, depth + 1
+    clusterio.dict("depths")[key] = depth
+
+
+def test_every_node_runs_a_transaction_as_deep_in_its_stack(tmp_path: Path) -> None:
+    """Else one recursing near the limit raises RecursionError on one node and not another, and they diverge."""
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.nodes[nodes.leader()]
+        lagging = nodes.follower()
+        nodes.stop(lagging)
+        leader.transaction(stack_depth)("while one was down")
+        leader.transaction(stack_depth)("again")
+        back = nodes.start(lagging)  # catches up on what it missed
+        leader.transaction(stack_depth)("with all")
+        for c in nodes.nodes.values():
+            c.sync()
+            assert c.wait_for(lambda c=c: len(c.dict("depths")) == 3, timeout=10)
+        seen = {name: dict(c.dict("depths")) for name, c in nodes.nodes.items()}
+        assert len({str(sorted(d.items())) for d in seen.values()}) == 1, seen
+        assert back.dict("depths") == leader.dict("depths")
+    finally:
+        nodes.close()
