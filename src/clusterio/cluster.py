@@ -316,9 +316,14 @@ class Cluster:
             self._send(self.raft.start(time.monotonic()))
             self._apply()
             ticker = self._loop.create_task(self._tick())
-        except BaseException as e:
+        except BaseException as e:  # release what was taken, so a failed start leaves nothing behind
+            transport = getattr(self, "transport", None)
+            if transport is not None:
+                with contextlib.suppress(Exception):
+                    self._loop.run_until_complete(transport.stop())
             if getattr(self, "store", None) is not None:
                 self.store.close()
+            self._loop.close()
             self._started.set_exception(e)
             return
         self._started.set_result(None)

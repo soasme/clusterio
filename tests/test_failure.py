@@ -281,3 +281,27 @@ def test_a_nodes_data_serves_only_that_node_of_that_cluster(tmp_path: Path) -> N
     Cluster(node="a", peers=moved, data=tmp_path / "a").close()
     with Cluster(data=tmp_path / "alone") as c:
         assert c.dict("d")["k"] == 1
+
+
+def test_a_node_that_cannot_open_its_data_raises_and_leaves_nothing_behind(tmp_path: Path) -> None:
+    import gc
+    import os
+    import warnings
+
+    (tmp_path / "a file").write_text("x")
+    (tmp_path / "garbage").mkdir()
+    (tmp_path / "garbage" / "clusterio.db").write_bytes(b"not a database" * 100)
+    (tmp_path / "read-only").mkdir()
+    os.chmod(tmp_path / "read-only", 0o500)
+    try:
+        for data, error in [("a file", OSError), ("garbage", Exception), ("read-only", Exception)]:
+            before = threading.active_count()
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                with pytest.raises(error):
+                    Cluster(data=tmp_path / data)
+                gc.collect()
+            eventually(lambda before=before: threading.active_count() <= before)
+            assert not [w for w in caught if issubclass(w.category, ResourceWarning)], [str(w.message) for w in caught]
+    finally:
+        os.chmod(tmp_path / "read-only", 0o700)
