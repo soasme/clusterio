@@ -243,3 +243,32 @@ def test_a_member_added_but_never_started_leaves_three_of_four_to_commit(tmp_pat
         eventually(lambda: len(nodes.nodes["c"].dict("d")) == 20)
     finally:
         nodes.close()
+
+
+def test_clusterio_run_join_starts_a_node_a_member_then_adds(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    nodes = Nodes(tmp_path)
+    try:
+        nodes.nodes["a"].dict("d")["k"] = "v"
+        [port] = free_ports(1)
+        (tmp_path / "joiner.py").write_text(
+            "import clusterio\n\n\ndef main():\n"
+            "    assert clusterio.wait_for(lambda: clusterio.dict('d').get('k') == 'v', timeout=20)\n"
+            "    print(clusterio.status()['members'])\n"
+        )
+        peers = ",".join(f"{n}={a}" for n, a in {**nodes.peers, "d": f"127.0.0.1:{port}"}.items())
+        command = [sys.executable, "-m", "clusterio.cli", "run", f"{tmp_path / 'joiner.py'}:main"]
+        command += ["--node", "d", "--peers", peers, "--data", str(tmp_path / "d"), "--join"]
+        joiner = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            eventually(lambda: (tmp_path / "d" / "clusterio.db").exists())
+            nodes.nodes["b"].add_member("d", f"127.0.0.1:{port}")
+            out, err = joiner.communicate(timeout=30)
+        finally:
+            joiner.kill()
+        assert joiner.returncode == 0, err
+        assert out.strip() == "['a', 'b', 'c', 'd']"
+    finally:
+        nodes.close()
