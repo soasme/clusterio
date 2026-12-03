@@ -78,6 +78,13 @@ only. On top of the paper:
   its own, and sent in chunks of 1 MiB, each acknowledged. The follower
   replaces its tables with it in one transaction, keeping the entries of
   its log after the snapshot's last if they agree with it (Figure 13).
+- members are added one at a time (Ongaro's dissertation, §4.1): a
+  configuration is a log entry naming every member and its address, and each
+  node uses the newest in its log, committed or not. A leader appends one
+  only once the last is committed, and once it has committed an entry of its
+  own term, the fix the dissertation's erratum gives. A joining node starts
+  with no configuration, never stands for election, and takes the cluster's
+  name from the first frame its leader sends.
 
 `raft.Node` is the node and its specification at once: a dataclass whose
 fields are the server's state and whose methods are its actions, with

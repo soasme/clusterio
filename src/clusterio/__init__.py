@@ -6,7 +6,7 @@
     users["ada"] = {"lang": "python"}
 
 The module functions use a cluster made from ``CLUSTERIO_NODE``,
-``CLUSTERIO_PEERS`` and ``CLUSTERIO_DATA`` on first use. A ``Cluster`` has
+``CLUSTERIO_PEERS``, ``CLUSTERIO_DATA`` and ``CLUSTERIO_JOIN`` on first use. A ``Cluster`` has
 the same methods, for choosing the configuration in code.
 """
 
@@ -33,6 +33,7 @@ __all__ = [
     "Set",
     "Transaction",
     "Unavailable",
+    "add_member",
     "barrier",
     "dict",
     "event",
@@ -113,6 +114,11 @@ def queue(name: str, maxsize: int = 0) -> Queue:
 def set(name: str) -> Set:
     """The set called ``name``, shared by the cluster."""
     return Set(default, name)
+
+
+def add_member(name: str, address: str) -> None:
+    """Add the node ``name``, at ``address``, to the cluster. See ``Cluster.add_member``."""
+    default().add_member(name, address)
 
 
 def status() -> builtins.dict[str, Any]:

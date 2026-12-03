@@ -60,6 +60,47 @@ def snapshot_point(path: str) -> tuple[int, int]:
         conn.close()
 
 
+def snapshot_config(path: str) -> dict[str, str] | None:
+    """The configuration a snapshot file holds, members and their addresses; None if it holds none."""
+    try:
+        conn = connect(path, readonly=True)
+    except sqlite3.Error:
+        return None
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'config'").fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    return _config(row[0]) if row is not None else None
+
+
+def config_of(text: str) -> dict[str, str] | None:
+    """The configuration an entry names, members and their addresses; None if it is not a configuration.
+
+    Every node reads an entry the same way, so they agree on which entries change the members.
+    """
+    if '"members"' not in text:  # most entries: no need to parse them
+        return None
+    entry = parse_entry(text)
+    if entry is None or len(entry["op"]) != 2 or entry["op"][0] != "members":
+        return None
+    return _config(entry["op"][1])
+
+
+def _config(value: Any) -> dict[str, str] | None:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    if not isinstance(value, dict) or not value:
+        return None
+    if not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in value.items()):
+        return None
+    return value
+
+
 # Entries remember their request id this many indexes, so a retried write is applied once.
 DEDUPE_WINDOW = 10_000
 
@@ -183,24 +224,59 @@ class Store:
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return default if row is None else row[0]
 
-    def claim(self, node: str, members: list[str]) -> None:
-        """Bind this data to ``node`` of a cluster of ``members``, or check it is bound to them.
+    def claim(self, node: str, addresses: dict[str, str], cluster: str, joining: bool = False) -> list[str]:
+        """Bind this data to ``node`` of the cluster ``addresses`` configure, or check it is bound to them.
 
-        Raft's state is a node's own: the same data run as another node, or
-        with other members, could vote twice in a term or count a majority
-        of another cluster. Members are named, not addressed: a node may move.
+        Returns the cluster's first members, as this data knows them: ``[]`` if this node joined a running
+        cluster. Raft's state is a node's own: the same data run as another node, or in another cluster, could
+        vote twice in a term or count a majority of another cluster. ``addresses`` may name the first members
+        or the newest; members are named, not addressed: a node may move. ``cluster`` names the cluster, and
+        is kept: a joining node learns it from its leader (``adopt``).
         """
+        members = sorted(addresses)
         with self._tx():
             known = self.meta("node"), self.meta("members")
-            claimed = node, dumps(sorted(members))
             if known == (None, None):
-                self.conn.executemany("INSERT INTO meta VALUES (?, ?)", [("node", node), ("members", claimed[1])])
-            elif known != claimed:
+                first = [] if joining else members
+                rows = [("node", node), ("members", dumps(first))]
+                if not joining:
+                    rows += [("config", dumps(addresses)), ("cluster", cluster)]
+                self.conn.executemany("INSERT INTO meta VALUES (?, ?)", rows)
+                return first
+            first = json.loads(known[1])
+            newest = [sorted(c) for c in self._configs()]
+            joined = not first  # its configuration comes from its data: the peers only say where they are
+            if known[0] != node or not (joining or joined or members == first or members in newest):
                 raise ValueError(
-                    f"{self.path} holds node {known[0]!r} of a cluster of {known[1]}, not node {node!r} of {claimed[1]}:"
-                    " a node's data serves only that node of that cluster (clusterio does not change members);"
-                    " start any other from new data"
+                    f"{self.path} holds node {known[0]!r} of a cluster of {known[1]}, not node {node!r} of"
+                    f" {dumps(members)}: a node's data serves only that node of that cluster; start any other"
+                    " from new data, or add it to the cluster as a member"
                 )
+            if self.meta("config") is None and members == first:  # data of a version that kept no addresses
+                self.conn.executemany(
+                    "INSERT OR REPLACE INTO meta VALUES (?, ?)", [("config", dumps(addresses)), ("cluster", cluster)]
+                )
+            return first
+
+    def _configs(self) -> list[dict[str, str]]:
+        """The configurations this data holds: the one applied, then those in the log."""
+        applied = self.config()
+        found = [applied] if applied else []
+        for (text,) in self.conn.execute("SELECT entry FROM log WHERE entry LIKE '%\"members\"%' ORDER BY idx"):
+            config = config_of(text)
+            if config is not None:
+                found.append(config)
+        return found
+
+    def config(self) -> dict[str, str] | None:
+        """The configuration applied, members and their addresses; None for a node yet to join."""
+        text = self.meta("config")
+        return _config(text) if text is not None else None
+
+    def adopt(self, cluster: str) -> None:
+        """Keep the name of the cluster this joining node was added to."""
+        with self._tx():
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('cluster', ?)", (cluster,))
 
     def save_vote(self, term: int, voted_for: str | None) -> None:
         with self._tx():
@@ -260,6 +336,7 @@ class Store:
                     self.conn.execute(f"DELETE FROM main.{table}")  # noqa: S608  # our own table names
                     self.conn.execute(f"INSERT INTO main.{table} SELECT * FROM snapshot.{table}")  # noqa: S608
                 clock = self.conn.execute("SELECT value FROM snapshot.meta WHERE key = 'now'").fetchone()
+                config = self.conn.execute("SELECT value FROM snapshot.meta WHERE key = 'config'").fetchone()
                 self.conn.executemany(
                     "INSERT OR REPLACE INTO meta VALUES (?, ?)",
                     [
@@ -267,6 +344,7 @@ class Store:
                         ("base_index", index),
                         ("base_term", term),
                         ("now", clock[0] if clock else 0.0),
+                        *([("config", config[0])] if config else []),
                     ],
                 )
                 self.conn.execute("DELETE FROM log")
@@ -632,6 +710,13 @@ def noop(conn: sqlite3.Connection) -> None:
     pass
 
 
+def members(conn: sqlite3.Connection, config: dict[str, Any]) -> None:
+    """Keep the configuration applied, for snapshots: it took effect when its entry was appended."""
+    if _config(config) is None:
+        raise ValueError("a configuration names each member's address")
+    conn.execute("INSERT OR REPLACE INTO meta VALUES ('config', ?)", (dumps(config),))
+
+
 def call(conn: sqlite3.Connection, name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
     """Run a transaction: the function registered as ``module:qualname``. Its result is a JSON value."""
     result = transaction_function(name)(*args, **kwargs)
@@ -706,6 +791,7 @@ OPS: dict[str, Callable[..., Any]] = {
         file_write,
         file_remove,
         noop,
+        members,
         call,
     )
 }

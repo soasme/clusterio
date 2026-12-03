@@ -44,6 +44,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--node", help="this node's name (CLUSTERIO_NODE)")
     run.add_argument("--peers", help="every node: a=host:port,b=host:port (CLUSTERIO_PEERS)")
     run.add_argument("--data", help="directory for this node's database (CLUSTERIO_DATA)")
+    run.add_argument(
+        "--join", action="store_true", help="join a running cluster, once a member adds this node (CLUSTERIO_JOIN)"
+    )
     parser.epilog = "Arguments after -- go to APP, in its sys.argv: clusterio run app.py:main -- --verbose"
     argv = list(sys.argv[1:] if argv is None else argv)
     rest = argv[argv.index("--") + 1 :] if "--" in argv else []
@@ -52,6 +55,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for option, variable in (("node", "CLUSTERIO_NODE"), ("peers", "CLUSTERIO_PEERS"), ("data", "CLUSTERIO_DATA")):
         if getattr(args, option):
             os.environ[variable] = getattr(args, option)
+    if args.join:
+        os.environ["CLUSTERIO_JOIN"] = "1"
     # The app first: its transactions must be found before the node applies entries that call them, which a
     # node restarting after a crash may do as it starts.
     app = load(args.app) if args.app else None

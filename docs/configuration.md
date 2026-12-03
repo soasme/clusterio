@@ -15,7 +15,7 @@ the same way on a laptop and, with three variables set, across three hosts.
 
 A node listens on the address its own entry in `CLUSTERIO_PEERS` gives, so
 that address must be one the host owns and the other nodes can reach.
-Every node must be given the same peers. Each address is `host:port`, an
+Every node of a new cluster must be given the same peers. Each address is `host:port`, an
 IPv6 host in brackets (`[::1]:7000`), with a port from 1 to 65535; a node
 given another raises `ValueError` before it starts.
 
@@ -56,6 +56,42 @@ Ctrl-C. A file named as a module that is already imported, such as
 | `--node NAME` | `CLUSTERIO_NODE` |
 | `--peers PEERS` | `CLUSTERIO_PEERS` |
 | `--data DIR` | `CLUSTERIO_DATA` |
+| `--join` | `CLUSTERIO_JOIN=1` |
+
+## Adding members
+
+A running cluster takes new members one at a time. Start the new node with
+`CLUSTERIO_JOIN=1`, and every member and itself in `CLUSTERIO_PEERS`, so it
+knows where they are:
+
+```sh
+CLUSTERIO_NODE=d CLUSTERIO_JOIN=1 \
+CLUSTERIO_PEERS=a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000,d=10.0.0.4:7000 \
+clusterio run app:main
+```
+
+It waits, and does not stand for election. Then, on any member:
+
+```py
+clusterio.add_member("d", "10.0.0.4:7000")
+```
+
+The leader appends the new configuration to the log; it counts from then on,
+on each node as it receives it, and the new node gets the log, or a
+snapshot of the data if the log was compacted. `add_member` returns once
+this node has applied the change. A second change waits until the first is
+committed, as Raft's single-server changes require (Ongaro's dissertation,
+§4.1).
+
+The configuration lives in the log and the data, with each member's
+address: the members do not need restarting, and a node restarts with the
+configuration its data holds. Its `CLUSTERIO_PEERS` may name the first
+members or the newest; an address it gives overrides the one recorded, so a
+node can still move.
+
+A four-node cluster needs three nodes for a majority. Add a member while the
+cluster is healthy: until the new node has caught up, it counts in the
+majority without holding the log. Removing members is not supported yet.
 
 ## Deploying
 
@@ -71,8 +107,8 @@ it serves only that node of that cluster. A node started on data
 written as another node, or with other members (`CLUSTERIO_PEERS` naming
 other nodes), raises `ValueError` rather than vote with another node's state
 or count another cluster's majority. Changing a node's address is fine: only
-the names count. clusterio does not change a cluster's members; to change
-them, start the new cluster from new data.
+the names count. To grow a cluster, [add members](#adding-members); to
+shrink one, start a new cluster from new data.
 
 clusterio's traffic is not encrypted or authenticated. Run it on a private
 network, or a VPN such as WireGuard or Tailscale between the hosts.

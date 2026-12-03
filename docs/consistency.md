@@ -74,7 +74,7 @@ chrony), and keep a node whose clock jumped forward out of the cluster.
 
 ## Limits
 
-- Membership is fixed by `CLUSTERIO_PEERS`.
+- Members can be added, one at a time, but not removed.
 - Values are read and written whole; a file is held in memory. One write,
   value and all, is at most 64 MiB of JSON (a file, about 48 MiB); a larger
   one raises `ValueError`.

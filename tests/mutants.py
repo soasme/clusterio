@@ -82,8 +82,34 @@ MUTANTS = {
         "            if True:",
     ),
     "a snapshot is not counted committed": (
-        "            self.base_term = last_term\n            self.commit_index = last_index\n",
-        "            self.base_term = last_term\n",
+        "            self.config = configuration((), config, self.configs)\n            self.commit_index = last_index\n",
+        "            self.config = configuration((), config, self.configs)\n",
+    ),
+    # Adding members.
+    "change members again before the last change commits": (
+        "    return all(len(c) == 0 for c in configs[commit_index - base_index :]) and (",
+        "    return (",
+    ),
+    "change members before committing an entry of its term": (
+        "    return all(len(c) == 0 for c in configs[commit_index - base_index :]) and (\n"
+        "        term_at(base_index, base_term, terms, commit_index) == term\n    )",
+        "    return all(len(c) == 0 for c in configs[commit_index - base_index :])",
+    ),
+    "the model changes members again before the last change commits": (
+        "    return all(e[1] < ADD for e in log[commit_index:]) and model_term_at(log, commit_index) == term",
+        "    return model_term_at(log, commit_index) == term",
+    ),
+    "count the votes of servers that are not members": (
+        "        if not is_quorum(len([v for v in self.votes if v in config]), len(config)):",
+        "        if not is_quorum(len(self.votes), len(config)):",
+    ),
+    "a follower keeps a configuration a leader overwrote": (
+        "                if any(len(c) > 0 for c in entry_configs[k:]) or any(len(c) > 0 for c in removed):",
+        "                if any(len(c) > 0 for c in entry_configs[k:]):",
+    ),
+    "a snapshot loses its configuration": (
+        "            self.config = configuration((), config, self.configs)\n",
+        "",
     ),
 }
 

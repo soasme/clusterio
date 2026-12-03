@@ -21,7 +21,7 @@ from typing import IO, TYPE_CHECKING, Any, ParamSpec, TypeVar
 from . import store
 from .coordination import Barrier, Event, Lock, Queue, Semaphore, Set
 from .data import Dict, File, List, Transaction, open_file
-from .net import Transport
+from .net import Transport, fingerprint
 from .replica import Replica, Snapshot
 from .store import Store, dumps
 
@@ -65,8 +65,10 @@ def check_address(name: str, address: str) -> None:
 class Cluster:
     """This process's node of a cluster.
 
-    An argument left out falls back to ``CLUSTERIO_NODE``, ``CLUSTERIO_PEERS``
-    and ``CLUSTERIO_DATA``; with none, the cluster is this node alone.
+    An argument left out falls back to ``CLUSTERIO_NODE``, ``CLUSTERIO_PEERS``,
+    ``CLUSTERIO_DATA`` and ``CLUSTERIO_JOIN``; with none, the cluster is this
+    node alone. With ``join``, the node joins a running cluster, whose
+    members ``peers`` names, once one of them adds it with ``add_member``.
     """
 
     def __init__(
@@ -75,8 +77,10 @@ class Cluster:
         peers: Mapping[str, str] | None = None,
         data: str | os.PathLike[str] | None = None,
         timeout: float = 5.0,
+        join: bool | None = None,
     ):
         self.node = node or os.environ.get("CLUSTERIO_NODE") or "local"
+        self.join = join if join is not None else os.environ.get("CLUSTERIO_JOIN", "") not in ("", "0", "false")
         env_peers = os.environ.get("CLUSTERIO_PEERS")
         self.peers = dict(peers) if peers is not None else parse_peers(env_peers) if env_peers else {self.node: ""}
         if self.node not in self.peers:
@@ -84,6 +88,8 @@ class Cluster:
         if self.peers != {self.node: ""}:  # but this node alone, as when nothing is configured, has no address
             for name, address in self.peers.items():
                 check_address(name, address)
+        elif self.join:
+            raise ValueError(f"node {self.node!r} cannot join a cluster with no peers configured")
         self.data = Path(data or os.environ.get("CLUSTERIO_DATA") or Path(".clusterio") / self.node)
         self.timeout = timeout
         self.data.mkdir(parents=True, exist_ok=True)
@@ -209,6 +215,7 @@ class Cluster:
             return {
                 "node": self.node,
                 "peers": sorted(self.peers),
+                "members": sorted(r.members),
                 "role": r.role,
                 "term": r.term,
                 "leader": r.leader,
@@ -298,6 +305,44 @@ class Cluster:
                 else:
                     self._readers.append(conn)
 
+    def add_member(self, name: str, address: str) -> None:
+        """Add the node ``name``, at ``address``, to the cluster, and wait until this node applies the change.
+
+        Start the new node first, with ``join`` (``CLUSTERIO_JOIN=1``) and every member in its peers; the
+        leader sends it the log, or a snapshot. Members are added one at a time: a change waits for the last
+        to be committed. ``Unavailable`` if it was not applied in time, as of any write; it may be later.
+        Adding a member already added, at the same address, does nothing.
+        """
+        if not isinstance(name, str) or not name or any(c in name for c in ",=") or not name.isprintable():
+            raise ValueError(f"a member's name is a printable str without ',' or '=', not {name!r}")
+        check_address(name, address)
+        if self.transport is None:
+            raise RuntimeError(f"node {self.node} has no address: configure its peers to add members")
+        config = self._on_loop(self.raft.addresses)
+        if not config:
+            raise RuntimeError(f"node {self.node} is not a member yet: add members from a member")
+        if name in config:
+            if config[name] == address:
+                return
+            raise ValueError(f"{name!r} is a member already, at {config[name]}")
+        self.write("members", {**config, name: address})
+
+    def _on_loop(self, fn: Callable[[], R]) -> R:
+        """``fn()``, called on the node's thread, where the node's state changes."""
+        self._check_open()
+        if threading.current_thread() is self._thread:
+            return fn()
+        future: concurrent.futures.Future[R] = concurrent.futures.Future()
+
+        def call() -> None:
+            try:
+                future.set_result(fn())
+            except BaseException as e:
+                future.set_exception(e)
+
+        self._loop.call_soon_threadsafe(call)
+        return future.result(self.timeout)
+
     def write(self, op: str, *args: Any) -> Any:
         """Append an operation to the log and wait until this node applies it."""
         current = store.applying()
@@ -338,11 +383,14 @@ class Cluster:
         asyncio.set_event_loop(self._loop)
         try:
             self.store = Store(self.path)
-            self.store.claim(self.node, sorted(self.peers))
-            self.raft = Replica(self.node, sorted(self.peers), self.store)
+            first = self.store.claim(self.node, self.peers, fingerprint(self.peers), self.join)
+            self.raft = Replica(self.node, first, self.store)
+            self._members = self.raft.members
             self.transport: Transport | None = None
-            if len(self.peers) > 1:
-                self.transport = Transport(self.node, self.peers, self._deliver)
+            if self.peers != {self.node: ""}:  # a node with an address: it may have peers, or be given some
+                cluster = self.store.meta("cluster")
+                addresses = {**self.raft.addresses(), **self.peers}  # configured here, an address may have moved
+                self.transport = Transport(self.node, addresses, self._deliver, cluster, self.store.adopt)
                 self._loop.run_until_complete(self.transport.start())
             self._send(self.raft.start(time.monotonic()))
             self._apply()
@@ -406,7 +454,9 @@ class Cluster:
     def _receive(self, message: builtins.dict[str, Any]) -> None:
         if message.get("type") == "forward":
             entry = message.get("entry")
-            if type(entry) is str and message.get("source") in self.peers and store.parse_entry(entry) is not None:
+            source = message.get("source")
+            known = source in self.peers or source in self.raft.members
+            if type(entry) is str and known and store.parse_entry(entry) is not None:
                 self._send(self.raft.propose([entry]) or [])
         else:
             leader, applied = self.raft.leader, self.raft.applied
@@ -442,6 +492,11 @@ class Cluster:
             )
 
     def _send(self, messages: builtins.list[builtins.dict[str, Any]]) -> None:
+        if self.transport and self.raft.members != self._members:  # a member added: send to it from now on
+            self._members = self.raft.members
+            for name, address in self.raft.addresses().items():
+                if name not in self.peers:
+                    self.transport.add(name, address)
         if self.transport:
             for m in messages:
                 self.transport.send(m)

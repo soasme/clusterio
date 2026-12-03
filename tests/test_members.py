@@ -1,0 +1,162 @@
+"""Adding members to a running cluster, on real nodes.
+
+A new node starts with ``join``, knowing the members but not a member
+itself; a member adds it, and the leader sends it the log or a snapshot.
+``test_raft.py`` checks member changes under faults, and ``RaftSpec``
+proves that two majorities still overlap.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from test_cluster import Nodes, eventually, free_ports
+
+from clusterio import Cluster, Unavailable, replica
+
+
+def join(nodes: Nodes, name: str, address: str) -> Cluster:
+    peers = {**nodes.peers, name: address}
+    nodes.nodes[name] = Cluster(node=name, peers=peers, data=nodes.tmp / name, join=True)
+    return nodes.nodes[name]
+
+
+def test_a_node_added_gets_the_data_and_counts_in_majorities(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        member = nodes.nodes["a"]
+        member.dict("d")["before"] = 1
+        [port] = free_ports(1)
+        d = join(nodes, "d", f"127.0.0.1:{port}")
+        assert d.status()["members"] == []  # not a member yet: it does not stand for election
+        member.add_member("d", f"127.0.0.1:{port}")
+        eventually(lambda: d.dict("d").get("before") == 1)
+        assert member.status()["members"] == ["a", "b", "c", "d"]
+        eventually(lambda: all(n.status()["members"] == ["a", "b", "c", "d"] for n in nodes.nodes.values()))
+        member.add_member("d", f"127.0.0.1:{port}")  # again: nothing to do
+        # Four members: a majority is three. With one of the first three gone, the new one makes it.
+        leader = nodes.leader()
+        nodes.stop(next(n for n in "abc" if n != leader))
+        nodes.nodes[leader].dict("d")["after"] = 2
+        eventually(lambda: d.dict("d").get("after") == 2)
+    finally:
+        nodes.close()
+
+
+def test_a_node_added_after_compaction_gets_a_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(replica, "COMPACT_AFTER", 50)
+    monkeypatch.setattr(replica, "COMPACT_KEEP", 5)
+    monkeypatch.setattr(replica, "CHUNK", 4096)
+    nodes = Nodes(tmp_path)
+    try:
+        member = nodes.nodes[nodes.leader()]
+        for k in range(200):
+            member.dict("d")[str(k)] = k
+        eventually(lambda: member.status()["snapshot_index"] > 50)
+        [port] = free_ports(1)
+        d = join(nodes, "d", f"127.0.0.1:{port}")
+        member.add_member("d", f"127.0.0.1:{port}")
+        eventually(lambda: d.status()["applied"] >= member.status()["commit_index"], timeout=20)
+        assert d.status()["snapshot_index"] > 0
+        assert dict(d.dict("d")) == {str(k): k for k in range(200)}
+        assert d.status()["members"] == ["a", "b", "c", "d"]  # the snapshot holds the configuration
+    finally:
+        nodes.close()
+
+
+def test_members_are_added_one_after_another_and_survive_restarts(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        ports = free_ports(2)
+        for name, port in zip("de", ports, strict=True):
+            join(nodes, name, f"127.0.0.1:{port}")
+            nodes.nodes["b"].add_member(name, f"127.0.0.1:{port}")  # from a follower, or the leader
+        everyone = ["a", "b", "c", "d", "e"]
+        eventually(lambda: all(n.status()["members"] == everyone for n in nodes.nodes.values()))
+        # Restarted, a first member keeps its configuration, from its log or its data; so does an added one.
+        nodes.stop("a")
+        nodes.stop("e")
+        a = nodes.start("a")
+        e = nodes.nodes["e"] = Cluster(
+            node="e", peers={**nodes.peers, "e": f"127.0.0.1:{ports[1]}"}, data=tmp_path / "e"
+        )
+        assert a.status()["members"] == everyone and e.status()["members"] == everyone
+        a.dict("x")["k"] = 1
+        eventually(lambda: e.dict("x").get("k") == 1)
+    finally:
+        nodes.close()
+
+
+def test_a_member_whose_address_differs_is_refused(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="a member already"):
+            nodes.nodes["a"].add_member("b", "127.0.0.1:1")
+        with pytest.raises(ValueError, match="host:port"):
+            nodes.nodes["a"].add_member("d", "nowhere")
+        with pytest.raises(ValueError, match="name"):
+            nodes.nodes["a"].add_member("d,e", "127.0.0.1:1")
+    finally:
+        nodes.close()
+
+
+def test_a_node_alone_with_no_address_cannot_add_members(tmp_path: Path) -> None:
+    with Cluster(data=tmp_path) as c, pytest.raises(RuntimeError, match="no address"):
+        c.add_member("d", "127.0.0.1:1")
+
+
+def test_a_change_that_cannot_commit_is_unavailable(tmp_path: Path) -> None:
+    """With two of three members gone, no change commits: the caller hears so, as of any write."""
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.leader()
+        for n in [n for n in "abc" if n != leader]:
+            nodes.stop(n)
+        nodes.nodes[leader].timeout = 1.0
+        [port] = free_ports(1)
+        with pytest.raises(Unavailable):
+            nodes.nodes[leader].add_member("d", f"127.0.0.1:{port}")
+    finally:
+        nodes.close()
+
+
+def test_data_restarts_with_the_first_members_or_the_newest_and_no_others() -> None:
+    from clusterio.store import Store, dumps
+
+    first = {"a": "h:1", "b": "h:2"}
+    s = Store(":memory:")
+    assert s.claim("a", first, "id") == ["a", "b"]
+    s.write_log(1, [(1, dumps({"id": None, "now": 0, "op": ["members", {**first, "c": "h:3"}]}))])
+    assert s.claim("a", first, "id") == ["a", "b"]
+    assert s.claim("a", {**first, "c": "h:3"}, "id") == ["a", "b"]  # the newest, as its log holds it
+    for wrong in ({"a": "h:1", "z": "h:9"}, {"a": "h:1"}):
+        with pytest.raises(ValueError, match="serves only that node"):
+            s.claim("a", wrong, "id")
+    with pytest.raises(ValueError, match="serves only that node"):
+        s.claim("b", first, "id")
+    assert s.meta("cluster") == "id"
+
+    joined = Store(":memory:")
+    assert joined.claim("d", {**first, "d": "h:4"}, "unknown", joining=True) == []
+    assert joined.meta("cluster") is None and joined.config() is None  # it learns both from its leader
+    assert joined.claim("d", first, "unknown") == []  # restarted, without join: still the node that joined
+
+
+def test_an_entry_is_a_configuration_only_if_well_formed() -> None:
+    from clusterio.store import config_of, dumps
+
+    def entry(*op: object) -> str:
+        return dumps({"id": None, "now": 0, "op": list(op)})
+
+    assert config_of(entry("members", {"a": "h:1"})) == {"a": "h:1"}
+    for not_one in (
+        entry("members", {}),
+        entry("members", {"a": 1}),
+        entry("members", {"": "h:1"}),
+        entry("members", ["a"]),
+        entry("members", {"a": "h:1"}, "more"),
+        entry("dict_set", "members", "a", 1),
+        '{"id": null, "now": 0, "op": ["members", {"a": "h:1"}]',
+    ):
+        assert config_of(not_one) is None, not_one

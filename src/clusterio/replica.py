@@ -22,7 +22,7 @@ from typing import Any
 
 from . import raft
 from .raft import NONE, Message, Node
-from .store import Store, is_utf8, snapshot_point, utf8_size
+from .store import Store, config_of, is_utf8, snapshot_config, snapshot_point, utf8_size
 
 HEARTBEAT = 0.05
 BATCH_BYTES = 64 * 2**20  # entries in one append-entries message, at most, unless one entry is larger
@@ -94,23 +94,38 @@ class Incoming:
     received: int = 0
 
 
+def names(value: str) -> raft.Members:
+    """The members an entry's value names, if it is a configuration; ``()`` if it is not."""
+    config = config_of(value)
+    return tuple(sorted(config)) if config is not None else ()
+
+
 class Replica:
     def __init__(self, id: str, members: Sequence[str], store: Store, rng: random.Random | None = None):
-        assert id in members
+        """``members`` is the first configuration: ``()`` for a node that joins a running cluster."""
+        assert not members or id in members
         self.store = store
         self.rng = rng or random.Random()
         log = store.entries()
         base_index, base_term = store.base()
         self.applied: int = store.meta("applied", 0)
+        # The configuration applied is the snapshot's, unless an entry in the log after the snapshot changed it,
+        # and then that entry is the newest configuration anyway.
+        applied_config = store.config()
+        base_config = tuple(sorted(applied_config)) if applied_config else ()
+        configs = [names(v) for _, v in log]
         self.node = Node(
             id=id,
-            peers=tuple(m for m in members if m != id),
+            members=tuple(sorted(members)),
             term=store.meta("term", 0),
             voted_for=store.meta("voted_for") or NONE,
             base_index=base_index,
             base_term=base_term,
+            base_config=base_config,
             terms=[t for t, _ in log],
             values=[v for _, v in log],
+            configs=configs,
+            config=raft.configuration((), base_config, configs),
             commit_index=self.applied,  # what it applied was committed
         )
         self._stored_vote = (self.node.term, self.node.voted_for)
@@ -171,6 +186,23 @@ class Replica:
         return list(zip(self.node.terms, self.node.values, strict=True))
 
     @property
+    def members(self) -> raft.Members:
+        """The newest configuration this node knows, committed or not: ``()`` for a node yet to join."""
+        return raft.current(self.node.members, self.node.config)
+
+    @property
+    def peers(self) -> raft.Members:
+        return raft.others(self.id, self.members)
+
+    def addresses(self) -> dict[str, str]:
+        """The members of the newest configuration with their addresses, as its entry names them; {} if none does."""
+        node = self.node
+        for k in range(len(node.configs) - 1, -1, -1):
+            if node.configs[k]:
+                return config_of(node.values[k]) or {}
+        return self.store.config() or {}
+
+    @property
     def base_index(self) -> int:
         return self.node.base_index
 
@@ -195,14 +227,20 @@ class Replica:
     def start(self, now: float) -> list[Message]:
         self.now = now
         self._reset_election()
-        return self.timeout() if not self.node.peers else []
+        return self.timeout() if self.members == (self.id,) else []
 
     def tick(self, now: float) -> list[Message]:
         self.now = now
         if self.node.role != "leader":
-            return self.timeout() if now >= self.election_due else []
-        heard = 1 + sum(now - self.heard[p] < ELECTION[1] for p in self.node.peers)
-        if not raft.is_quorum(heard, len(self.node.peers) + 1):
+            if now < self.election_due:
+                return []
+            if self.id not in self.members:
+                self._reset_election()  # not a member yet: it waits for a leader to add it
+                return []
+            return self.timeout()
+        peers = self.peers
+        heard = 1 + sum(now - self.heard.get(p, now) < ELECTION[1] for p in peers)
+        if not raft.is_quorum(heard, len(peers) + 1):
             self.node.step_down()
             self._reset_election()
             return []
@@ -213,10 +251,36 @@ class Replica:
         return self._step(self.node.heartbeat()) if self.node.role == "leader" else []
 
     def propose(self, values: list[str]) -> list[Message] | None:
-        """Append values to the log and send them, if this node leads; None if it does not."""
-        if self.node.role != "leader":
+        """Append values to the log and send them, if this node leads; None if it does not.
+
+        A value that is a configuration is appended only if it adds one member to this one, and the last change
+        is committed, as is an entry of this leader's term; otherwise it is dropped, and the caller retries:
+        None too, if it was the only value.
+        """
+        node = self.node
+        if node.role != "leader":
             return None
-        return self._step(self.node.propose(values))
+        out: list[Message] = []
+        plain: list[str] = []
+        refused = False
+        for v in values:
+            config = names(v)
+            if not config:
+                plain.append(v)
+                continue
+            if plain:
+                out.extend(node.propose(plain))
+                plain = []
+            if raft.adds_one(self.members, config) and raft.changes_settled(
+                node.base_index, node.base_term, node.terms, node.configs, node.commit_index, node.term
+            ):
+                out.extend(node.add_member(v, config))
+            else:
+                refused = True
+        if plain:
+            out.extend(node.propose(plain))
+        sent = self._step(out)
+        return None if refused and len(values) == 1 else sent
 
     # Messages.
 
@@ -234,8 +298,8 @@ class Replica:
             if kind is not int and type(value) is not kind:
                 return False
         node = self.node
-        if m["source"] not in node.peers:
-            return False
+        if not m["source"] or m["source"] == node.id:
+            return False  # a leader may not be a member this node knows yet: it may be joining
         last = node.base_index + len(node.terms)
         if m["type"] == "appended":
             return m["match_index"] <= last or m["term"] != node.term  # a stale answer is ignored anyway
@@ -280,6 +344,7 @@ class Replica:
                 m["leader_commit"],
                 m["entry_terms"],
                 m["entry_values"],
+                [names(v) for v in m["entry_values"]],
             )
             if m["term"] == node.term and node.leader == m["source"]:
                 self._reset_election()
@@ -389,13 +454,16 @@ class Replica:
         agrees = raft.snapshot_agrees(
             node.base_index, node.base_term, node.terms, node.commit_index, incoming.index, incoming.last_term
         )
-        if point != (incoming.index, incoming.last_term) or not agrees:
+        config = snapshot_config(incoming.path) if point is not None else None
+        if point != (incoming.index, incoming.last_term) or not agrees or not config:
             log.error("node %s refused a snapshot from %s that is not of what it says", node.id, incoming.source)
             self._drop_file(incoming.path)
             return []
         self._installing = incoming
         try:
-            out = node.receive_snapshot(m["term"], m["source"], incoming.index, incoming.last_term)
+            out = node.receive_snapshot(
+                m["term"], m["source"], incoming.index, incoming.last_term, tuple(sorted(config))
+            )
             self._step([])  # installs it, while its file is known to be the one being installed
         finally:
             self._installing = None
@@ -468,15 +536,19 @@ class Replica:
             del stored[k:]
             stored.extend(node.terms[k:])
         self._stored_commit = node.commit_index
-        if node.role == "leader" and not self.heard.keys() >= set(node.peers):
-            self.heard = {p: self.now for p in node.peers}  # a new leader
-        if node.role != "leader":
+        if node.role == "leader":
+            for p in self.peers:
+                self.heard.setdefault(p, self.now)  # a new leader, or a new member: heard from as it starts
+        else:
             self.heard = {}
         if any(m["type"] in ("append_entries", "snapshot") for m in out):
             self.heartbeat_due = self.now + HEARTBEAT
         sent: list[Message] = []
         for m in out:
-            sent.extend(self._send_snapshot(str(m["dest"])) if m["type"] == "snapshot" else [fit(m)])
+            if m["type"] == "snapshot":
+                sent.extend(self._send_snapshot(str(m["dest"])))
+            else:
+                sent.append(fit({k: v for k, v in m.items() if k != "entry_configs"}))  # its receiver reads them
         self._forget_transfers()
         return sent
 

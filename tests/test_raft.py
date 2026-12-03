@@ -4,7 +4,8 @@ Each seed is one random behaviour. After every step the test checks the
 five safety properties ``clusterio.raft.RaftSpec`` states (Election Safety,
 Leader Append-Only, Log Matching, Leader Completeness and State Machine
 Safety) on the nodes' real state, keeping the history they speak of. Then
-it heals the network and checks that the cluster commits again.
+it heals the network and checks that the cluster commits again. Some runs
+add members as they go: nodes that start out of the cluster, and join it.
 """
 
 from __future__ import annotations
@@ -26,11 +27,15 @@ NAMES = ["a", "b", "c", "d", "e"]
 
 
 class Sim:
-    def __init__(self, seed: int, size: int):
+    def __init__(self, seed: int, size: int, joining: int = 0):
+        """``size`` first members, and ``joining`` nodes more that the members may add."""
         self.rng = random.Random(seed)
-        self.names = NAMES[:size]
+        self.first = NAMES[:size]
+        self.names = NAMES[: size + joining]
         self.stores = {x: Store(":memory:") for x in self.names}
-        self.nodes = {x: Replica(x, self.names, self.stores[x], random.Random(self.rng.random())) for x in self.names}
+        for x in self.names:
+            self.stores[x].claim(x, {n: f"{n}:1" for n in self.first}, "sim", joining=x not in self.first)
+        self.nodes = {x: self.replica(x) for x in self.names}
         self.network: list[dict] = []
         self.now = 0.0
         self.leaders: dict[int, str] = {}
@@ -41,6 +46,9 @@ class Sim:
         self.values = 0
         for node in self.nodes.values():
             self.send(node.start(self.now))
+
+    def replica(self, x: str) -> Replica:
+        return Replica(x, self.first if x in self.first else [], self.stores[x], random.Random(self.rng.random()))
 
     def send(self, messages: list[dict]) -> None:
         self.network.extend(messages)
@@ -60,13 +68,17 @@ class Sim:
         elif choice < 0.75:
             self.values += 1
             entry = dumps({"id": None, "now": self.now, "op": ["dict_set", "d", str(self.values), self.values]})
+            if self.rng.random() < 0.3 and len(node.members) < len(self.names):  # add a member, if it may now
+                # From what this node knows, which may be stale: a leader refuses a change that is not one more.
+                added = [*node.members, self.rng.choice([n for n in self.names if n not in node.members])]
+                entry = dumps({"id": None, "now": self.now, "op": ["members", {n: f"{n}:1" for n in added}]})
             self.send(node.propose([entry]) or [])
         elif choice < 0.85:
             self.apply(node)
         elif choice < 0.93 and self.network:
             self.network.pop(self.rng.randrange(len(self.network)))
         elif choice < 0.96:
-            self.nodes[x] = Replica(x, self.names, self.stores[x], random.Random(self.rng.random()))
+            self.nodes[x] = self.replica(x)
             self.before[x] = None  # a restart is not a step of the node
             self.send(self.nodes[x].start(self.now))
         self.make_snapshots()
@@ -141,6 +153,7 @@ class Sim:
     def check_states(self) -> None:
         """Each node's state is what applying the committed entries in order, from the first, gives."""
         reference = Store(":memory:")
+        reference.claim("x", {n: f"{n}:1" for n in self.first}, "sim")
         done = 0
         for n in sorted(self.nodes.values(), key=lambda n: n.applied):
             entries = [self.committed[k][0][1] for k in range(done + 1, n.applied + 1)]
@@ -165,7 +178,7 @@ class Sim:
             if (
                 leader
                 and term_of_last(leader) == leader.term
-                and all(n.applied == leader.last_index for n in self.nodes.values())
+                and all(n.applied == leader.last_index for n in self.nodes.values() if n.id in leader.members)
             ):
                 self.check_states()
                 return
@@ -209,6 +222,36 @@ def test_random_behaviours_with_compaction_and_snapshots(seed: int, size: int, c
     for _ in range(600):
         sim.step()
     sim.heal()
+
+
+@pytest.mark.parametrize("size", [1, 2, 3])
+@pytest.mark.parametrize("seed", range(40))
+def test_random_behaviours_adding_members(seed: int, size: int) -> None:
+    sim = Sim(2000 + seed, size, joining=2)
+    for _ in range(600):
+        sim.step()
+    sim.heal()
+
+
+@pytest.mark.parametrize("size", [1, 3])
+@pytest.mark.parametrize("seed", range(20))
+def test_random_behaviours_adding_members_with_snapshots(seed: int, size: int, compacting: None) -> None:
+    sim = Sim(3000 + seed, size, joining=2)
+    for _ in range(600):
+        sim.step()
+    sim.heal()
+
+
+def test_runs_that_add_members_add_them() -> None:
+    """The runs above are not vacuous: most add a member, and some both."""
+    grown = []
+    for seed in range(20):
+        sim = Sim(2000 + seed, 2, joining=2)
+        for _ in range(600):
+            sim.step()
+        sim.heal()
+        grown.append(max(len(n.members) for n in sim.nodes.values()))
+    assert grown.count(4) >= 5 and grown.count(2) <= 5, grown
 
 
 def test_restart_keeps_term_vote_and_log() -> None:

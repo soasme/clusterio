@@ -117,17 +117,29 @@ entry was made, the same on every node; outside, `time.time()`.
 
 ## Nodes
 
-### clusterio.Cluster(node=None, peers=None, data=None, timeout=5.0)
+### clusterio.Cluster(node=None, peers=None, data=None, timeout=5.0, join=None)
 
 This process's node of a cluster. It has the functions above as methods,
 and `leader`, `close()` and the context-manager protocol. After `close()`,
 as after a file's, every call raises `RuntimeError`; so do calls waiting on
 the node when it closes, a write waiting for a majority among them. See
-[Embedding](embedding.md).
+[Embedding](embedding.md). With `join=True`, the node joins a running
+cluster once a member adds it.
+
+### clusterio.add_member(name, address)
+
+Add the node `name`, listening at `address` (`host:port`), to the cluster,
+and wait until this node applies the change. Start the new node first, with
+`CLUSTERIO_JOIN=1`; the leader sends it the data. Members are added one at a
+time. Adding a member already added, at the same address, does nothing; at
+another, raises `ValueError`. Raises `Unavailable` as a write does. See
+[Adding members](configuration.md#adding-members).
 
 ### clusterio.status()
 
-What this node knows of itself and the cluster, as a dict: `node`, `peers`,
+What this node knows of itself and the cluster, as a dict: `node`, `peers`
+(as configured), `members` (the cluster's members as of this node's log;
+empty on a node yet to join),
 `role` (`leader`, `candidate` or `follower`), `term`, `leader`,
 `commit_index`, `applied`, `log_length` (the index of the last entry),
 `snapshot_index` (the last entry compacted away), `heard` (on a leader, the seconds
@@ -154,11 +166,12 @@ Raised by a write that cannot reach a majority within the cluster's
 | `CLUSTERIO_NODE` | This node's name | `local` |
 | `CLUSTERIO_PEERS` | `name=host:port` for every node, comma-separated | this node alone |
 | `CLUSTERIO_DATA` | Directory for the node's database | `.clusterio/<node>` |
+| `CLUSTERIO_JOIN` | `1` to join a running cluster, once a member adds this node | unset |
 
 ## Command line
 
 ```text
-clusterio run [APP] [--node NAME] [--peers PEERS] [--data DIR] [-- ARGS...]
+clusterio run [APP] [--node NAME] [--peers PEERS] [--data DIR] [--join] [-- ARGS...]
 ```
 
 Start a node, call `APP` (`module:function` or `file.py:function`; the

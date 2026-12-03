@@ -112,6 +112,8 @@ def compacted_leader_and_empty_follower(monkeypatch: pytest.MonkeyPatch) -> tupl
 
     monkeypatch.setattr(replica, "CHUNK", 1024)
     sa, sb = Store(":memory:"), Store(":memory:")
+    for name, s in (("a", sa), ("b", sb)):
+        s.claim(name, {"a": "a:1", "b": "b:1"}, "test")
     sa.save_vote(1, None)
     sa.write_log(1, [(1, entry(k)) for k in range(1, 21)])
     sa.apply(1, [entry(k) for k in range(1, 21)])

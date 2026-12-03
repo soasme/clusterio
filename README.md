@@ -124,6 +124,10 @@ CLUSTERIO_NODE=c clusterio run app.py:main      # on host c
 | `CLUSTERIO_PEERS` | Every node, this one included | this node alone |
 | `CLUSTERIO_DATA` | Directory for the node's SQLite database | `.clusterio/<node>` |
 
+A running cluster can grow: start a fourth node with `CLUSTERIO_JOIN=1`, then call
+`clusterio.add_member("d", "10.0.0.4:7000")` on any member. See
+[Adding members](https://clusterio.julin.ai/configuration/#adding-members).
+
 Or embed a node and choose its configuration in code:
 
 ```python

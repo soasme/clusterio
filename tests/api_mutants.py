@@ -27,6 +27,11 @@ VALUES = ["tests/test_values.py"]
 FILES = ["tests/test_files.py"]
 TRANSACTIONS = ["tests/test_transactions.py"]
 COMPACTION = ["tests/test_compaction.py", "tests/test_raft.py::test_random_behaviours_with_compaction_and_snapshots"]
+MEMBERS = [
+    "tests/test_members.py",
+    "tests/test_raft.py::test_random_behaviours_adding_members",
+    "tests/test_raft.py::test_random_behaviours_adding_members_with_snapshots",
+]
 
 # name: (file, before, after, tests)
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
@@ -256,8 +261,8 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a node's data serves any node": (
         "store.py",
-        "            elif known != claimed:",
-        "            elif False:",
+        "            if known[0] != node or not (joining or joined or members == first or members in newest):",
+        "            if False:",
         FAILURE,
     ),
     "a nan timeout is taken": (
@@ -327,6 +332,43 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "                entries = list(zip(node.terms, node.values, strict=True))\n",
         "                entries = []\n",
         COMPACTION,
+    ),
+    # Adding members.
+    "a configuration in the log is read as an ordinary entry": (
+        "replica.py",
+        '                [names(v) for v in m["entry_values"]],',
+        '                [() for v in m["entry_values"]],',
+        MEMBERS,
+    ),
+    "a leader adds members without waiting for the last change": (
+        "replica.py",
+        "            if raft.adds_one(self.members, config) and raft.changes_settled(",
+        "            if raft.adds_one(self.members, config) or raft.changes_settled(",
+        MEMBERS,
+    ),
+    "a snapshot does not carry the configuration": (
+        "store.py",
+        '                        *([("config", config[0])] if config else []),\n',
+        "",
+        MEMBERS,
+    ),
+    "a new member is never sent to": (
+        "cluster.py",
+        "                if name not in self.peers:\n                    self.transport.add(name, address)",
+        "                pass",
+        MEMBERS,
+    ),
+    "a joining node never learns the cluster's name": (
+        "net.py",
+        '                    self.cluster = message["cluster"]  # joining: the cluster that added this node\n',
+        "",
+        MEMBERS,
+    ),
+    "a restarted node forgets the members it was given": (
+        "replica.py",
+        "        base_config = tuple(sorted(applied_config)) if applied_config else ()",
+        "        base_config = ()",
+        MEMBERS,
     ),
     "a snapshot does not carry the clock": (
         "store.py",

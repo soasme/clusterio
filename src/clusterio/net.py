@@ -6,9 +6,11 @@ and bytes, while its peer is being dialled; messages to a peer that cannot
 be reached are dropped when the queue is full or the connection breaks:
 Raft sends again.
 
-Every frame carries a fingerprint of the cluster's configuration, every
-node's name and address. A node refuses frames from a node configured
-otherwise, which would count a majority otherwise, and says so in its log.
+Every frame carries the cluster's name: a fingerprint of its first
+configuration, every node's name and address. A node refuses frames from a
+node of another cluster, which would count a majority otherwise, and says so
+in its log. A node joining a running cluster takes the name from the first
+frame it receives: its leader's.
 """
 
 from __future__ import annotations
@@ -46,24 +48,44 @@ def split_address(address: str) -> tuple[str, int]:
 
 
 class Transport:
-    def __init__(self, me: str, addresses: dict[str, str], deliver: Callable[[dict[str, Any]], None]):
+    def __init__(
+        self,
+        me: str,
+        addresses: dict[str, str],
+        deliver: Callable[[dict[str, Any]], None],
+        cluster: str | None = None,
+        adopt: Callable[[str], None] | None = None,
+    ):
+        """``cluster`` names the cluster; None for a joining node, which calls ``adopt`` once it learns it."""
         self.me = me
-        self.addresses = addresses
+        self.addresses = dict(addresses)
         self.deliver = deliver
+        self.adopt = adopt
         self.queues: dict[str, asyncio.Queue[bytes]] = {}
         self.queued: dict[str, int] = {}  # bytes in each peer's queue
         self.tasks: set[asyncio.Task[Any]] = set()
         self.server: asyncio.Server | None = None
-        self.cluster = fingerprint(addresses)
+        self.cluster = cluster if cluster is not None or adopt is not None else fingerprint(addresses)
 
     async def start(self) -> None:
         host, port = split_address(self.addresses[self.me])
         self.server = await asyncio.start_server(self._serve, host, port)
-        for peer in self.addresses:
-            if peer != self.me:
-                self.queues[peer] = asyncio.Queue(QUEUE)
-                self.queued[peer] = 0
-                self.tasks.add(asyncio.create_task(self._dial(peer)))
+        for peer in list(self.addresses):
+            self._connect(peer)
+
+    def add(self, peer: str, address: str) -> None:
+        """Send to ``peer`` at ``address`` from now on: a member added, or one that moved."""
+        if self.addresses.get(peer) == address:
+            return
+        self.addresses[peer] = address  # its dialler reads it at its next attempt
+        if self.server is not None:
+            self._connect(peer)
+
+    def _connect(self, peer: str) -> None:
+        if peer != self.me and peer not in self.queues:
+            self.queues[peer] = asyncio.Queue(QUEUE)
+            self.queued[peer] = 0
+            self.tasks.add(asyncio.create_task(self._dial(peer)))
 
     async def stop(self) -> None:
         """Send what is queued, for up to DRAIN seconds, then close every connection."""
@@ -79,6 +101,8 @@ class Transport:
 
     def send(self, message: dict[str, Any]) -> None:
         peer = message["dest"]
+        if peer not in self.queues or self.cluster is None:
+            return  # a node with no address known, or not yet in a cluster: dropped, as the network may
         frame = dumps({**message, "cluster": self.cluster}).encode()
         if self.queued[peer] + len(frame) > QUEUE_BYTES:
             return  # dropped: Raft sends again
@@ -125,6 +149,9 @@ class Transport:
                 message = json.loads(await reader.readexactly(size))
                 if not isinstance(message, dict):
                     continue
+                if self.cluster is None and isinstance(message.get("cluster"), str) and self.adopt is not None:
+                    self.cluster = message["cluster"]  # joining: the cluster that added this node
+                    self.adopt(self.cluster)
                 if message.get("cluster") != self.cluster:
                     log.warning(
                         "node %s refused a connection from a node configured with other peers (source %r): "
