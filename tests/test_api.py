@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -275,3 +276,32 @@ def test_values_that_json_would_change_or_cannot_hold_are_refused(cluster: Clust
     assert "k" not in d
     d["k"] = (1, [2, {"a": None}])
     assert d["k"] == [1, [2, {"a": None}]]
+
+
+def test_a_closed_node_refuses_every_call_and_wakes_its_waiters(tmp_path: Path) -> None:
+    c = Cluster(data=tmp_path)
+    c.dict("d")["k"] = 1
+    outcomes: list[str] = []
+
+    def waiter() -> None:
+        try:
+            c.event("never").wait()
+        except RuntimeError as e:
+            outcomes.append(str(e))
+
+    t = threading.Thread(target=waiter)
+    t.start()
+    time.sleep(0.1)
+    c.close()
+    t.join(5)
+    assert not t.is_alive() and outcomes == ["node local is closed"]
+    for call in (
+        lambda: c.dict("d")["k"],
+        lambda: c.dict("d").__setitem__("k", 2),
+        c.sync,
+        lambda: c.wait_for(lambda: True),
+    ):
+        with pytest.raises(RuntimeError, match="is closed"):
+            call()
+    assert c.status()["closed"] is True
+    c.close()  # again: nothing happens

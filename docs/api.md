@@ -97,7 +97,9 @@ entry was made, the same on every node; outside, `time.time()`.
 ### clusterio.Cluster(node=None, peers=None, data=None, timeout=5.0)
 
 This process's node of a cluster. It has the functions above as methods,
-and `leader`, `close()` and the context-manager protocol. See
+and `leader`, `close()` and the context-manager protocol. After `close()`,
+as after a file's, every call raises `RuntimeError`; so do calls waiting on
+the node when it closes, a write waiting for a majority among them. See
 [Embedding](embedding.md).
 
 ### clusterio.status()

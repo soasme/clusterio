@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import concurrent.futures
+import contextlib
 import itertools
 import logging
 import os
@@ -78,6 +79,9 @@ class Cluster:
         self._readers = threading.local()
         self._halted = False  # stopped applying the log: it still stores and votes
         self._failed = False  # stopped taking part in Raft at all, after a failed step
+        self._closed = False
+        self._writes: builtins.set[concurrent.futures.Future[Any]] = builtins.set()  # writes waiting, failed on close
+        self._writes_lock = threading.Lock()
         self._changed = threading.Condition()  # notified after each batch of entries is applied
         self._version = 0
         self._loop = asyncio.new_event_loop()
@@ -145,12 +149,13 @@ class Cluster:
             raise RuntimeError("a transaction cannot wait: it would stop the log it waits on")
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:
+            self._check_open()
             with self._changed:
                 seen = self._version
             if predicate():
                 return True
             with self._changed:
-                while self._version == seen:
+                while self._version == seen and not (self._closed or self._halted):
                     remaining = None if deadline is None else deadline - time.monotonic()
                     if remaining is not None and remaining <= 0:
                         return False
@@ -183,6 +188,7 @@ class Cluster:
                 "log_length": len(r.node.terms),
                 "heard": {p: round(now - t, 3) for p, t in sorted(r.heard.items())} if r.role == "leader" else {},
                 "failed": self._failed,
+                "closed": self._closed,
             }
 
         if not self._loop.is_running():  # closed: nothing changes it any more
@@ -197,10 +203,26 @@ class Cluster:
         return self.raft.leader
 
     def close(self) -> None:
+        """Leave the cluster. Calls waiting on this node, and any later, raise ``RuntimeError``."""
         if self._loop.is_running():
             self._loop.call_soon_threadsafe(self._farewell)
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join()
+        self._closed = True
+        with self._writes_lock:
+            writes, self._writes = self._writes, builtins.set()
+        for future in writes:
+            if not future.done():
+                future.set_exception(RuntimeError(f"node {self.node} is closed"))
+        with self._changed:
+            self._version += 1
+            self._changed.notify_all()
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise RuntimeError(f"node {self.node} is closed")
+        if self._halted:
+            raise RuntimeError(f"node {self.node} stopped applying the log; see its log for why")
 
     def __enter__(self) -> Cluster:
         return self
@@ -218,6 +240,8 @@ class Cluster:
         current = store.applying()
         if current is not None:
             return query(current[0], *args)
+        if self._closed:
+            raise RuntimeError(f"node {self.node} is closed")
         conn = getattr(self._readers, "conn", None)
         if conn is None:
             conn = self._readers.conn = store.connect(self.path, readonly=True)
@@ -228,17 +252,28 @@ class Cluster:
         current = store.applying()
         if current is not None:
             return store.OPS[op](current[0], *args)
-        if self._halted:
-            raise RuntimeError("this node stopped applying the log; see its log for why")
+        self._check_open()
         rid = f"{self.node}:{self._boot}:{next(self._seq)}"
         entry = dumps({"id": rid, "now": time.time(), "op": [op, *args]})
         future: concurrent.futures.Future[Any] = concurrent.futures.Future()
-        self._loop.call_soon_threadsafe(self._submit, rid, entry, future)
+        with self._writes_lock:
+            self._writes.add(future)
         try:
-            applied: store.Applied = future.result(self.timeout)
-        except concurrent.futures.TimeoutError:
-            self._loop.call_soon_threadsafe(self._pending.pop, rid, None)
-            raise Unavailable(f"write not applied within {self.timeout}s; leader: {self.raft.leader}") from None
+            try:
+                self._loop.call_soon_threadsafe(self._submit, rid, entry, future)
+            except RuntimeError:  # the loop closed after the check above
+                raise RuntimeError(f"node {self.node} is closed") from None
+            if self._closed:  # closed between the check and the add: close may have missed this write
+                raise RuntimeError(f"node {self.node} is closed")
+            try:
+                applied: store.Applied = future.result(self.timeout)
+            except concurrent.futures.TimeoutError:
+                with contextlib.suppress(RuntimeError):
+                    self._loop.call_soon_threadsafe(self._pending.pop, rid, None)
+                raise Unavailable(f"write not applied within {self.timeout}s; leader: {self.raft.leader}") from None
+        finally:
+            with self._writes_lock:
+                self._writes.discard(future)
         if applied.error:
             store.raise_error(applied.error)
         return applied.value

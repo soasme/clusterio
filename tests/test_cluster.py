@@ -349,3 +349,24 @@ def test_status(nodes: Nodes) -> None:
     assert set(statuses[leader]["heard"]) == set(nodes.nodes) - {leader}
     assert all(0 <= t < 1 for t in statuses[leader]["heard"].values())
     assert len({st["term"] for st in statuses.values()}) == 1
+
+
+def test_a_write_waiting_for_a_majority_fails_at_once_when_its_node_closes(tmp_path: Path) -> None:
+    peers = {n: f"127.0.0.1:{p}" for n, p in zip("ab", free_ports(2), strict=True)}
+    a = Cluster(node="a", peers=peers, data=tmp_path / "a", timeout=30)  # b never starts: no majority
+    errors: list[BaseException] = []
+
+    def write() -> None:
+        try:
+            a.dict("d")["k"] = 1
+        except BaseException as e:
+            errors.append(e)
+
+    t = threading.Thread(target=write)
+    t.start()
+    time.sleep(0.2)
+    started = time.monotonic()
+    a.close()
+    t.join(5)
+    assert not t.is_alive() and time.monotonic() - started < 5
+    assert isinstance(errors[0], RuntimeError) and "closed" in str(errors[0])
