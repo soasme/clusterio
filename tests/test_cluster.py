@@ -370,3 +370,17 @@ def test_a_write_waiting_for_a_majority_fails_at_once_when_its_node_closes(tmp_p
     t.join(5)
     assert not t.is_alive() and time.monotonic() - started < 5
     assert isinstance(errors[0], RuntimeError) and "closed" in str(errors[0])
+
+
+def test_a_script_closes_its_node_at_exit(tmp_path: Path) -> None:
+    """So a leader that exits tells its peers what it committed, and drains what it queued for them."""
+    script = (
+        "import clusterio\n"
+        "close = clusterio.Cluster.close\n"
+        "clusterio.Cluster.close = lambda self: (print('closed', self.node), close(self))\n"
+        "clusterio.dict('d')['k'] = 1\n"
+    )
+    env = {**os.environ, "CLUSTERIO_DATA": str(tmp_path)}
+    done = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "closed local"

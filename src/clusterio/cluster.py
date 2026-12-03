@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import builtins
 import concurrent.futures
 import contextlib
@@ -408,6 +409,7 @@ def default() -> Cluster:
     with _default_lock:
         if _default is None:
             _default = Cluster()
+            atexit.register(_default.close)  # leave gracefully: a leader tells its peers what it committed
         return _default
 
 
