@@ -311,6 +311,8 @@ class Cluster:
         Start the new node first, with ``join`` (``CLUSTERIO_JOIN=1``) and every member in its peers; the
         leader sends it the log, or a snapshot. Members are added one at a time: a change waits for the last
         to be committed. ``Unavailable`` if it was not applied in time, as of any write; it may be later.
+        Two members added at once from different nodes: the leader takes one, and the other, which would
+        drop it, is never applied, and raises ``Unavailable`` once the time is up. Call it again.
         Adding a member already added, at the same address, does nothing.
         """
         if not isinstance(name, str) or not name or any(c in name for c in ",=") or not name.isprintable():

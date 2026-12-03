@@ -297,3 +297,41 @@ def test_a_candidate_counts_only_the_votes_of_members() -> None:
     assert node.role == "candidate"
     node.receive_vote(node.term, "b", True)
     assert node.role == "leader"
+
+
+def test_members_added_at_once_from_two_nodes_are_added_or_refused_and_none_lost(tmp_path: Path) -> None:
+    """Both read the members, then each writes them with its node more: the leader takes one, and refuses the
+    other, which would add one member and drop another. Tried again, it is added. No added member is lost."""
+    import threading
+
+    nodes = Nodes(tmp_path)
+    try:
+        ports = dict(zip("de", free_ports(2), strict=True))
+        for name, port in ports.items():
+            join(nodes, name, f"127.0.0.1:{port}")
+        added: list[str] = []
+        refused: list[str] = []
+        start = threading.Barrier(2)
+
+        def add(by: str, name: str) -> None:
+            start.wait()
+            try:
+                nodes.nodes[by].add_member(name, f"127.0.0.1:{ports[name]}")
+                added.append(name)
+            except Unavailable:
+                refused.append(name)
+
+        threads = [threading.Thread(target=add, args=a) for a in (("a", "d"), ("b", "e"))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert added, "neither change was taken"
+        first = ["a", "b", "c"]
+        eventually(lambda: all(set(added) <= set(nodes.nodes[n].status()["members"]) for n in first))
+        for name in refused:
+            nodes.nodes["c"].add_member(name, f"127.0.0.1:{ports[name]}")
+        everyone = ["a", "b", "c", "d", "e"]
+        eventually(lambda: all(n.status()["members"] == everyone for n in nodes.nodes.values()))
+    finally:
+        nodes.close()

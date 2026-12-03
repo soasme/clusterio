@@ -79,9 +79,11 @@ clusterio.add_member("d", "10.0.0.4:7000")
 The leader appends the new configuration to the log; it counts from then on,
 on each node as it receives it, and the new node gets the log, or a
 snapshot of the data if the log was compacted. `add_member` returns once
-this node has applied the change. A second change waits until the first is
-committed, as Raft's single-server changes require (Ongaro's dissertation,
-§4.1).
+this node has applied the change. Add members one after another: a change
+waits until the last is committed, as Raft's single-server changes require
+(Ongaro's dissertation, §4.1). Two added at once, from different nodes, each
+add to the same members, and the leader takes only one; the other raises
+`Unavailable` once its time is up, and adds its node when called again.
 
 The configuration lives in the log and the data, with each member's
 address: the members do not need restarting, and a node restarts with the
