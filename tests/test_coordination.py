@@ -76,6 +76,39 @@ def test_set_behaves_like_set(cluster: Cluster, seed: int) -> None:
         elif op == 5 and rng.random() < 0.1:
             shared.clear()
             model.clear()
+        elif op == 6:
+            other = set(rng.sample(values, 4))
+            how = rng.choice(["|=", "-=", "&=", "^=", "difference_update", "intersection_update", "sdu"])
+            if how == "|=":
+                shared |= other
+                model |= other
+            elif how == "-=":
+                shared -= other
+                model -= other
+            elif how == "&=":
+                shared &= other
+                model &= other
+            elif how == "^=":
+                shared ^= other
+                model ^= other
+            elif how == "difference_update":
+                shared.difference_update(other, {v})
+                model.difference_update(other, {v})
+            elif how == "intersection_update":
+                shared.intersection_update(other, other | {v})
+                model.intersection_update(other, other | {v})
+            else:
+                shared.symmetric_difference_update(other)
+                model.symmetric_difference_update(other)
+        elif op == 7:
+            other = set(rng.sample(values, 3))
+            assert shared.union(other) == model.union(other)
+            assert shared.intersection(other) == model.intersection(other)
+            assert shared.difference(other) == model.difference(other)
+            assert shared.symmetric_difference(other) == model.symmetric_difference(other)
+            assert shared.issubset(other) == model.issubset(other)
+            assert shared.issuperset(other) == model.issuperset(other)
+            assert shared.copy() == model.copy()
         assert len(shared) == len(model)
         assert (v in shared) == (v in model)
         assert shared == model

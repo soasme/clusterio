@@ -19,6 +19,7 @@ import secrets
 import threading
 import time
 from collections.abc import Iterable, Iterator, MutableSet
+from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
 from . import store
@@ -506,6 +507,25 @@ def _element_key(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
+def _set_keep(name: str, keys: builtins.list[str], keep: bool) -> None:
+    """Remove the elements whose keys are in ``keys`` (keep=False), or all but those (keep=True)."""
+    elements = Dict(_in_transaction, name)
+    chosen = builtins.set(keys)
+    for key in builtins.list(elements):
+        if (key in chosen) != keep:
+            del elements[key]
+
+
+def _set_toggle(name: str, items: builtins.dict[str, Any]) -> None:
+    """Remove the elements given that are in the set, and add those that are not."""
+    elements = Dict(_in_transaction, name)
+    for key, value in items.items():
+        if key in elements:
+            del elements[key]
+        else:
+            elements[key] = value
+
+
 def _set_pop(name: str) -> builtins.list[Any]:
     """[True, an element, removed] or [False, None] if the set is empty."""
     elements = Dict(_in_transaction, name)
@@ -527,6 +547,8 @@ class Set(MutableSet[Any]):
         self.name = name
         self._elements = Dict(cluster, f"clusterio.set:{name}")
         self._pop = Transaction(_set_pop, cluster)
+        self._keep = Transaction(_set_keep, cluster)
+        self._toggle = Transaction(_set_toggle, cluster)
 
     def __contains__(self, value: object) -> bool:
         try:
@@ -563,6 +585,58 @@ class Set(MutableSet[Any]):
 
     def update(self, *others: Iterable[Any]) -> None:
         self._elements.update({_element_key(v): v for other in others for v in other})
+
+    # Each change of many elements is one step: no other node's change lands half-way.
+
+    def difference_update(self, *others: Iterable[Any]) -> None:
+        self._keep(self._elements.name, [_element_key(v) for other in others for v in other], False)
+
+    def intersection_update(self, *others: Iterable[Any]) -> None:
+        if not others:
+            return
+        keys = builtins.set.intersection(*({_element_key(v) for v in other} for other in others))
+        self._keep(self._elements.name, sorted(keys), True)
+
+    def symmetric_difference_update(self, other: Iterable[Any]) -> None:
+        self._toggle(self._elements.name, {_element_key(v): v for v in other})
+
+    def __ior__(self, other: AbstractSet[Any]) -> Set:  # type: ignore[override]
+        self.update(other)
+        return self
+
+    def __isub__(self, other: AbstractSet[Any]) -> Set:  # type: ignore[override]
+        self.difference_update(other)
+        return self
+
+    def __iand__(self, other: AbstractSet[Any]) -> Set:  # type: ignore[override]
+        self.intersection_update(other)
+        return self
+
+    def __ixor__(self, other: AbstractSet[Any]) -> Set:  # type: ignore[override]
+        self.symmetric_difference_update(other)
+        return self
+
+    def copy(self) -> builtins.set[Any]:
+        """A builtin set of the elements, as of one read."""
+        return builtins.set(self)
+
+    def union(self, *others: Iterable[Any]) -> builtins.set[Any]:
+        return self.copy().union(*others)
+
+    def intersection(self, *others: Iterable[Any]) -> builtins.set[Any]:
+        return self.copy().intersection(*others)
+
+    def difference(self, *others: Iterable[Any]) -> builtins.set[Any]:
+        return self.copy().difference(*others)
+
+    def symmetric_difference(self, other: Iterable[Any]) -> builtins.set[Any]:
+        return self.copy().symmetric_difference(other)
+
+    def issubset(self, other: Iterable[Any]) -> bool:
+        return self.copy().issubset(other)
+
+    def issuperset(self, other: Iterable[Any]) -> bool:
+        return self.copy().issuperset(other)
 
     @classmethod
     def _from_iterable(cls, it: Iterable[Any]) -> builtins.set[Any]:
