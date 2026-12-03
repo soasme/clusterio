@@ -127,6 +127,15 @@ class Cluster:
     def now(self) -> float:
         return now()
 
+    def sync(self) -> None:
+        """Wait until this node has applied every write that completed before the call.
+
+        Reads are local, and may lag writes made through other nodes; a read
+        after ``sync()`` sees them, as a read of the leader would. Costs one
+        write's round trip. Raises ``Unavailable`` without a majority.
+        """
+        self.write("noop")
+
     def wait_for(self, predicate: Callable[[], object], timeout: float | None = None) -> bool:
         """Block until ``predicate()`` is true of this node's copy; False if ``timeout`` passes first.
 

@@ -45,6 +45,7 @@ __all__ = [
     "remove",
     "semaphore",
     "set",
+    "sync",
     "transaction",
     "wait_for",
 ]
@@ -111,6 +112,11 @@ def queue(name: str, maxsize: int = 0) -> Queue:
 def set(name: str) -> Set:
     """The set called ``name``, shared by the cluster."""
     return Set(default, name)
+
+
+def sync() -> None:
+    """Wait until this node has applied every write that completed before the call. See ``Cluster.sync``."""
+    default().sync()
 
 
 def wait_for(predicate: Callable[[], object], timeout: float | None = None) -> bool:

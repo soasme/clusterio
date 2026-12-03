@@ -136,7 +136,8 @@ keys, and a nemesis partitions the network, isolates and crashes nodes, and
 drops, delays and repeats messages. Each operation's invocation,
 completion and result go into a history:
 
-- the history of each key must be linearizable, which
+- the history of each key, of reads, writes and compare-and-sets in
+  transactions and of local reads after `sync()`, must be linearizable, which
   [`tests/linearizable.py`](../tests/linearizable.py) decides by the search
   of Wing and Gong, counting an operation that timed out as one that may or
   may not have taken effect; the checker itself is tested against brute

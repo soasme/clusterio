@@ -300,3 +300,12 @@ def test_a_lock_passes_between_nodes_without_polling(nodes: Nodes) -> None:
     held.release()
     t.join()
     assert got[0] - start < 0.1
+
+
+def test_a_read_after_sync_sees_every_write_that_completed_before_it(nodes: Nodes) -> None:
+    leader = nodes.nodes[nodes.leader()]
+    follower = nodes.nodes[nodes.follower()]
+    for i in range(50):
+        leader.dict("d")["k"] = i
+        follower.sync()
+        assert follower.dict("d")["k"] == i

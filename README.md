@@ -147,6 +147,7 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 | `clusterio.semaphore(name, value, ttl=10)` | As `threading.BoundedSemaphore`, each permit a lease |
 | `clusterio.event(name)`, `clusterio.barrier(name, parties)` | As `threading.Event` and `threading.Barrier` |
 | `clusterio.queue(name, maxsize=0)` | As `queue.Queue`: each item to one `get`, on any host |
+| `clusterio.sync()` | Make the reads that follow see every write completed before |
 | `clusterio.wait_for(predicate, timeout=None)` | Block until `predicate()` holds of this node's data |
 | `clusterio.now()` | The time; in a transaction, the same on every node |
 | `clusterio.Cluster(node, peers, data)` | The node behind all of these, for use as a library |
@@ -165,7 +166,7 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 
 - **Writes are linearizable**, and a node always reads its own writes.
 - **Reads are local**, and may lag other nodes' writes by the replication
-  delay.
+  delay; after `clusterio.sync()` they are linearizable too.
 - **Each operation and each transaction is atomic.**
 - **A write needs a majority**; without one it raises
   `clusterio.Unavailable`.

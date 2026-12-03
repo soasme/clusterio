@@ -74,6 +74,13 @@ without `task_done` and `join`. Raises `queue.Empty` and `queue.Full`.
 The set called `name`: a `Set`, a `collections.abc.MutableSet` of JSON
 values.
 
+### clusterio.sync()
+
+Wait until this node has applied every write that completed before the
+call, anywhere in the cluster, so the reads that follow are linearizable.
+One write's round trip; raises `Unavailable` without a majority. See
+[Consistency](consistency.md#reads-are-local).
+
 ### clusterio.wait_for(predicate, timeout=None)
 
 Block until `predicate()` is true of this node's copy of the data, calling

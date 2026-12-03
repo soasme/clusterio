@@ -21,8 +21,20 @@ It sees every write its own node made, and may lag writes from other nodes
 by the time it takes to replicate them, usually a millisecond or two on a
 LAN. A node cut off from the others keeps serving reads of what it has.
 
-When a decision must see the latest state, make it in a transaction: a
-transaction reads the state as of its place in the log, on every node.
+To see every write that completed before, anywhere, call
+`clusterio.sync()` first. It is one write's round trip, a no-op through
+the log; once this node has applied it, a local read is linearizable:
+
+```python
+import clusterio
+
+clusterio.sync()
+print(clusterio.dict("config").get("mode"))
+```
+
+When a decision must see the latest state and act on it in one step, make
+it a transaction: a transaction reads the state as of its place in the
+log, on every node.
 
 ## A write needs a majority
 
@@ -44,10 +56,10 @@ none it acknowledged.
 
 ## Time
 
-`clusterio.now()` in a transaction is the time the leader stamped on the
-entry. Leases compare it with the holders' clocks, so
-[locks and semaphores](coordination.md#locks-and-semaphores) assume the clocks differ by much less than `ttl`. Nothing
-else depends on clocks.
+`clusterio.now()` in a transaction is the time the node that made the
+write stamped on its entry. Leases compare it with the holders' clocks, so
+[locks and semaphores](coordination.md#locks-and-semaphores) assume the
+clocks differ by much less than `ttl`. Nothing else depends on clocks.
 
 ## Limits
 

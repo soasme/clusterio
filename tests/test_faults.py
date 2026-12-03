@@ -5,8 +5,8 @@ nemesis partitions the network, crashes and restarts nodes, and delays,
 drops and repeats messages. Each operation's invocation, completion and
 result go into a history, which is checked afterwards:
 
-- register: reads, writes and compare-and-sets through the log are
-  linearizable, per key;
+- register: reads, writes and compare-and-sets through the log, and local
+  reads after ``sync()``, are linearizable, per key;
 - set: every acknowledged append is in the final list, and no append is in
   it twice, whether acknowledged, timed out or retried.
 
@@ -223,12 +223,15 @@ def test_register_is_linearizable_under_faults(tmp_path: Path, seed: int) -> Non
 
     def op(node: Cluster, rng: random.Random, _: int) -> None:
         key = rng.choice(KEYS)
-        kind = rng.choice(["read", "write", "cas"])
+        kind = rng.choice(["read", "write", "cas", "local read"])
         arg: Any = None
         start = time.monotonic()
         try:
             if kind == "read":
                 result = node.transaction(reg_read)(key)
+            elif kind == "local read":
+                node.sync()
+                result = node.dict("register").get(key)
             elif kind == "write":
                 with lock:
                     arg = next(values)
@@ -241,7 +244,7 @@ def test_register_is_linearizable_under_faults(tmp_path: Path, seed: int) -> Non
         except (Unavailable, RuntimeError):
             result, end = UNKNOWN, float("inf")
         with lock:
-            history[key].append(Op(kind, arg, result, start, end))
+            history[key].append(Op("read" if kind == "local read" else kind, arg, result, start, end))
 
     try:
         run_clients(h, 6.0, op)
