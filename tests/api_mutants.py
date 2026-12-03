@@ -61,7 +61,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         'clock = entry["now"]',
         STORE,
     ),
-    "a dict key in a value turns into a string": ("store.py", "    _check_keys(value)\n", "", API),
+    "a dict key in a value turns into a string": (
+        "store.py",
+        '            if not isinstance(k, str):\n                raise TypeError(f"keys of a dict',
+        '            if False:\n                raise TypeError(f"keys of a dict',
+        API,
+    ),
     "a malformed entry stops every node": (
         "store.py",
         "if entry is None:  # every node skips it alike",
@@ -82,8 +87,8 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "values nest without limit": (
         "store.py",
-        "if isinstance(value, (dict, list, tuple)) and depth <= 0:",
-        "if False:",
+        '    if depth <= 0:\n        raise ValueError(f"lists and dicts nest',
+        '    if False:\n        raise ValueError(f"lists and dicts nest',
         VALUES,
     ),
     "a leader takes a forward the log cannot hold": (
