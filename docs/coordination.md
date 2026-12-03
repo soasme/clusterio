@@ -117,6 +117,11 @@ positive; every user of a name must give the same one.
 cannot mark it done. For work that must survive a dying worker, record it
 in a [transaction](transactions.md) with the result.
 
+Without a majority, `put` and `get` raise `clusterio.Unavailable`, as every
+write does, and as every write it may still be applied: a `put` that
+raised may have put its item, and a `get` that raised may have taken one
+that no caller receives. An item is never got twice.
+
 ## Sets
 
 `clusterio.set(name)` is a `collections.abc.MutableSet` of JSON values, as
