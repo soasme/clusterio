@@ -2,15 +2,67 @@
 
 Raft is easy to get almost right, and an almost-right consensus protocol
 loses data in the one interleaving nobody tested. clusterio checks itself
-in layers, from a model-checked specification down to real processes on a
-real network, and the layers share code so that what is checked is what
-runs.
+in layers, from the model checker down to real processes on a real
+network. The specification is not a separate document: it is written on the
+code that runs, so what is checked is what runs.
 
-## 1. The specification is model-checked
+## 1. The node is its own specification
 
-[`clusterio/spec.py`](../src/clusterio/spec.py) holds Raft's decisions as
-pure functions over integers, the rules of Figure 2 of the
-[Raft paper](https://raft.github.io/raft.pdf):
+[`clusterio/raft.py`](../src/clusterio/raft.py) holds `Node`, the Raft
+server that runs, written with [Temporal Typing](https://temporal-typing.julin.ai/).
+Its fields are its state and its methods are its actions, and clauses on
+both say what each state and each step must keep:
+
+```py
+@spec(
+    log_in_term_order=Invariant(lambda s: all(t <= s.term for t in s.terms) and ...),
+    leaders_lead=Invariant(lambda s: (s.role == "leader") == (s.leader == s.id)),
+    one_vote_per_term=ActionInvariant(
+        lambda s: implies(prime(s.term) == s.term and s.voted_for != NONE, prime(s.voted_for) == s.voted_for)
+    ),
+    leaders_commit_by_count_only_their_own_term=ActionInvariant(...),
+    ...
+)
+@dataclass
+class Node:
+    id: Constant[str]
+    term: State[int] = 0
+    terms: State[list[int]] = field(default_factory=list)
+    ...
+
+    def receive_append_entries(self, term, source, prev_log_index, ...) -> Annotated[
+        list[Message],
+        Requires(lambda s, term, ...: well_formed(...) and keeps_committed(...)),
+        # Figure 2: reply false if term < currentTerm, and change nothing.
+        Action(lambda s, term, ...: implies(term < s.term, prime(s.terms) == s.terms and ...)),
+    ]:
+        ...
+```
+
+[Tanny](https://tanny.julin.ai/) checks these bodies, the code that runs,
+against these clauses: it delivers every message a model's domains give, in
+every order, from every reachable state, and fails with the steps that
+lead to a state or step that breaks one. The node does no I/O and keeps no
+time, so nothing it does is out of the checker's reach; a `Replica` stores
+what it decides before sending what it says, and calls `timeout` and
+`heartbeat` when their time comes.
+
+| Model | Bounds | States | Run by |
+| --- | --- | --- | --- |
+| `node_models.of_three` | a node of three, terms ≤ 2, logs ≤ 3 entries | 21,910 | `make spec` |
+| `node_models.alone` | a node alone, terms ≤ 3, logs ≤ 4 entries | 29 | `make spec` |
+
+A node alone cannot know what the rest of the cluster guarantees, so its
+actions `Require` it: messages are well formed, as a leader sends them, and
+no leader contradicts an entry the node counted committed. The second is
+Leader Completeness, which the model of a cluster checks.
+
+## 2. A cluster is model-checked against Raft's safety properties
+
+Raft's decisions are pure functions over integers at the top of
+`raft.py`, the rules of Figure 2 of the
+[Raft paper](https://raft.github.io/raft.pdf), and the node makes each
+decision with them:
 
 ```py
 def grant_vote(term, current_term, log_ok, free):
@@ -22,11 +74,10 @@ def new_commit_index(agreed, agreed_term, current_term, commit_index):
     return agreed if agreed > commit_index and agreed_term == current_term else commit_index
 ```
 
-On top of them, `RaftSpec` describes every server and the network at once
-as a [Temporal Typing](https://temporal-typing.julin.ai/) specification: the
-state, the actions that change it (time out, request a vote, append
-entries, crash and restart, ...) and a network that loses, repeats, delays
-and reorders messages. It states the five safety properties of the paper's
+`RaftSpec` models a whole cluster with the same functions: every server,
+the actions that change them (time out, request a vote, append entries,
+crash and restart, ...) and a network that loses, repeats, delays and
+reorders messages. It states the five safety properties of the paper's
 Figure 3, each as its own invariant:
 
 | Property | `RaftSpec` invariant |
@@ -41,44 +92,38 @@ Two ghost variables keep the history the properties speak of: who was
 elected in each term, and which entry each server counted as committed, in
 which term.
 
-[Tanny](https://tanny.julin.ai/) explores every state of bounded models and
-checks all five in each:
-
 | Model | Bounds | States | Run by |
 | --- | --- | --- | --- |
 | `two_servers` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 8 messages | 1,086,247 | `make spec`, on every change |
-| `three_servers` | 3 servers, terms ≤ 2, logs ≤ 1 entry, ≤ 8 messages | | `make spec-deep`, before a release |
-| `two_servers_ten_messages` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 10 messages | | `make spec-deep` |
+| `three_servers` | 3 servers, terms ≤ 2, logs ≤ 1 entry, ≤ 8 messages | 772,417 | `make spec-deep`, before a release |
+| `two_servers_ten_messages` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 10 messages | 15,414,099 | `make spec-deep` |
 
-A counterexample is a trace from the initial state to the state that
-breaks a property, which Tanny prints step by step.
-
-## 2. The node runs the specification's functions
-
-The running node, [`clusterio/raft.py`](../src/clusterio/raft.py), makes
-every Raft decision by calling the same functions the specification calls.
-It does no I/O: it takes a message and returns the messages to send, which
-makes it easy to test exhaustively. The node decides nothing that the
-specification does not decide with the same function.
-
-## 3. The node is tested against the same five properties
+## 3. Running nodes are checked against the same clauses
 
 [`tests/test_raft.py`](../tests/test_raft.py) runs real nodes, with real
 SQLite stores, on a simulated network that loses, repeats and reorders
-messages, while nodes crash and restart. Each of 240 seeded runs over
-clusters of 1, 2, 3 and 5 nodes checks the five properties after every
-step, keeping the history they need, then heals the network and checks that
-the cluster commits again. A scripted test reproduces the paper's Figure 8,
-where a leader must not commit an earlier term's entry by counting replicas.
+messages, while nodes crash and restart. After every step of each of 240
+seeded runs over clusters of 1, 2, 3 and 5 nodes it checks:
 
-## 4. The tests are tested
+- every clause declared on `Node`, read from its source and evaluated on
+  each running node ([`tests/clauses.py`](../tests/clauses.py));
+- the five safety properties, keeping the history they need;
+- that what each node stored is what it decided, so a restart resumes it.
 
-[`tests/mutants.py`](../tests/mutants.py) plants known Raft bugs in the
-shared functions, one at a time: vote twice in a term, vote for a stale log,
-commit an entry of an earlier term, follow the leader's commit index past
-what matched, commit without a majority, take half for a majority, append
-without the log check, keep a conflicting entry. `make mutants` fails
-unless the tests catch every one.
+Then it heals the network and checks that the cluster commits again. A
+scripted test reproduces the paper's Figure 8, where a leader must not
+commit an earlier term's entry by counting replicas.
+
+## 4. The checks are checked
+
+[`tests/mutants.py`](../tests/mutants.py) plants known Raft bugs, one at a
+time, in the decision functions and in the node's bodies: vote twice in a
+term, vote for a stale log, commit an entry of an earlier term, follow the
+leader's commit index past what matched, commit without a majority, take
+half for a majority, append without the log check, keep a conflicting
+entry, forget a vote given, truncate a log's terms but not its values,
+follow a leader of an older term. `make mutants` fails unless the
+simulation or Tanny catches every one.
 
 ## 5. The API is tested against Python
 
@@ -104,6 +149,10 @@ make spec-deep  # larger models: before a release
 
 - Liveness: that a cluster with a stable majority elects a leader and
   commits. The simulation's heal step tests it; the model checker does not.
+- That a cluster of `Node`s refines `RaftSpec`: the two share their
+  decisions, and the simulation checks the five properties on running
+  nodes, but the model checker does not yet run the node's bodies across a
+  cluster.
 - The state machine above the log: transactions, locks and leases.
 - Larger models, and checking recorded traces of the node against the
   specification.

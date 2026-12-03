@@ -36,8 +36,8 @@ imports clusterio is a node.
 - **Checked, not just tested.** The Raft core is written as a
   [Temporal Typing](https://temporal-typing.julin.ai/) specification that
   [Tanny](https://tanny.julin.ai/) model-checks against the five safety
-  properties of the Raft paper, and the node runs the same functions the
-  spec does. See [Correctness](correctness.md).
+  properties of the Raft paper. The node that runs carries its own
+  specification, and Tanny checks its method bodies against it. See [Correctness](correctness.md).
 
 ## The whole API
 

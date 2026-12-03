@@ -54,11 +54,11 @@ files, and keeps working when one host dies.
   local SQLite queries. Writes take about a millisecond.
 - **Coordination built in.** Transactions and leased locks: enough to build
   an etcd, a job queue or a cron scheduler in an afternoon.
-- **Verified, not just tested.** The Raft core is a
-  [Temporal Typing](https://temporal-typing.julin.ai/) specification
-  model-checked by [Tanny](https://tanny.julin.ai/) against the five safety
-  properties of the Raft paper, and the running node calls the same
-  functions the specification does.
+- **Verified, not just tested.** The Raft node that runs carries its own
+  [Temporal Typing](https://temporal-typing.julin.ai/) specification, and
+  [Tanny](https://tanny.julin.ai/) model-checks its method bodies against
+  it; a model of a whole cluster is checked against the five safety
+  properties of the Raft paper.
 - **Config is not code.** Where the cluster is lives in the environment, so
   the same script runs on a laptop and in production.
 
@@ -166,10 +166,10 @@ Raft is easy to get almost right, so clusterio checks itself in layers:
 
 | Layer | What it checks |
 | --- | --- |
-| Model checking | Tanny explores every state of bounded models of `RaftSpec` and checks Election Safety, Leader Append-Only, Log Matching, Leader Completeness and State Machine Safety |
-| Shared code | The node makes every Raft decision with the functions the specification uses |
-| Simulation | Real nodes on a network that loses, repeats and reorders messages, with crashes: the same five properties after every step |
-| Mutants | Eight planted Raft bugs, Figure 8 among them: the tests must catch each |
+| The node is its specification | `raft.Node`, the code that runs, carries Temporal Typing clauses; Tanny checks its method bodies against them for every message a model gives |
+| Model checking a cluster | Tanny explores every state of bounded models of a cluster and checks Election Safety, Leader Append-Only, Log Matching, Leader Completeness and State Machine Safety, with the node's decision functions |
+| Simulation | Real nodes on a network that loses, repeats and reorders messages, with crashes: the node's own clauses and the five properties after every step |
+| Mutants | Eleven planted Raft bugs, Figure 8 among them: the tests or the model checker must catch each |
 | Differential | `Dict` and `List` against `dict` and `list` on random operations |
 | Integration | Real clusters over TCP and real processes: failover, restarts, locks, `clusterio run` |
 | Docs | Every Python example in this README and the docs runs |

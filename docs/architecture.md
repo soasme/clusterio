@@ -17,8 +17,8 @@ database; writes append to the log and wait until it is applied.
 
 | Module | Role |
 | --- | --- |
-| `clusterio.spec` | Raft's decisions as pure functions, and `RaftSpec`, the model-checked specification |
-| `clusterio.raft` | The Raft node: takes a message, returns the messages to send; no I/O |
+| `clusterio.raft` | The Raft node, with its Temporal Typing specification on it; `RaftSpec`, a model of a cluster; and Raft's decisions as pure functions |
+| `clusterio.replica` | A node with its disk and its clock: stores what the node decides, then sends what it says |
 | `clusterio.store` | SQLite: the term, vote and log, and the tables the log is applied to |
 | `clusterio.data` | `Dict`, `List`, files, `Transaction` and `Lock`: what user code sees |
 | `clusterio.net` | Length-prefixed JSON frames over TCP |
@@ -71,5 +71,13 @@ only. On top of the paper:
   down;
 - a leader that closes tells its followers its commit index first;
 - followers forward writes to the leader.
+
+`raft.Node` is the node and its specification at once: a dataclass whose
+fields are the server's state and whose methods are its actions, with
+Temporal Typing clauses on both. It does no I/O and keeps no time, which is
+what lets Tanny check its bodies. `replica.Replica` wraps it: it loads the
+node from SQLite, stores the term, the vote and any change to the log
+before the node's messages leave, delivers each message to the action for
+its type, and keeps the election and heartbeat timers.
 
 How this is checked is in [Correctness](correctness.md).

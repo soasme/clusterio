@@ -20,10 +20,14 @@ and speed are features.
   lines, so write each as a line a user would read; the body gives the test
   or benchmark results.
 * `make check` (ruff, ty, Tanny, pytest) passes before every push.
-* A change to Raft starts in `src/clusterio/spec.py`: change the shared
-  function or `RaftSpec`, model-check it (`make spec`), then make
-  `src/clusterio/raft.py` call it. The node decides nothing the spec does
-  not decide with the same function.
+* Raft lives in `src/clusterio/raft.py`, with its specification on it:
+  `Node` is the node that runs, and its Temporal Typing clauses say what
+  each state and step must keep; `RaftSpec` models a cluster, with the Raft
+  paper's five safety properties. Both decide with the functions at the top
+  of the module. A change to Raft changes the code and its clauses
+  together, and `make spec` checks both. Keep `Node` in the subset Tanny
+  checks: no I/O, no time, no calls into other modules; those belong in
+  `src/clusterio/replica.py`.
 * Never weaken an invariant, a model bound or a test to make a check pass.
   A counterexample is a bug in the spec or the code.
 * A new Raft bug found is a new mutant in `tests/mutants.py` and a test
