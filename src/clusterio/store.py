@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import contextvars
 import importlib
+import inspect
 import json
 import logging
 import math
@@ -220,7 +221,11 @@ class Store:
         self.conn.execute("SAVEPOINT op")
         token = _applying.set((self.conn, clock))
         try:
-            value = OPS[op](self.conn, *args)
+            try:
+                _check_args(op, args)
+                value = OPS[op](self.conn, *args)
+            except sqlite3.InterfaceError as e:  # an argument SQLite cannot bind: the entry's doing, on every node
+                raise TypeError(f"{op} cannot take its arguments: {e}") from None
         except (Missing, sqlite3.Error):
             raise  # Not the entry's outcome but this node's: stop rather than diverge.
         except BaseException as e:  # what the entry does, the same on every node: signals reach only the main thread
@@ -563,6 +568,34 @@ def transaction_function(name: str) -> Callable[..., Any]:
     return TRANSACTIONS[name]
 
 
+# What each op's arguments must be, from its signature: a log entry is checked before any of it reaches SQLite,
+# whose errors would stop the node, and so every node, as they are not the entry's outcome.
+_KINDS: dict[str, Callable[[Any], bool]] = {
+    "str": lambda v: isinstance(v, str),
+    "int": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "bool": lambda v: isinstance(v, bool),
+    "list[Any]": lambda v: isinstance(v, list),
+    "dict[str, Any]": lambda v: isinstance(v, dict),
+    "Any": lambda v: True,
+}
+
+
+def _signature(fn: Callable[..., Any]) -> list[tuple[str, str]]:
+    params = list(inspect.signature(fn).parameters.values())[1:]  # after the connection
+    return [(p.name, str(p.annotation)) for p in params]
+
+
+def _check_args(op: str, args: list[Any]) -> None:
+    signature = SIGNATURES.get(op)
+    if signature is None:
+        raise ValueError(f"no such operation: {op!r}")
+    if len(args) != len(signature):
+        raise TypeError(f"{op} takes {len(signature)} arguments, not {len(args)}")
+    for (name, kind), value in zip(signature, args, strict=True):
+        if not _KINDS[kind](value):
+            raise TypeError(f"{op}: {name} is {kind}, not {type(value).__name__}")
+
+
 class Missing(Exception):
     """This node does not have a transaction's code. It stops applying rather than diverge."""
 
@@ -591,3 +624,5 @@ OPS: dict[str, Callable[..., Any]] = {
         call,
     )
 }
+SIGNATURES = {name: _signature(fn) for name, fn in OPS.items()}
+assert all(kind in _KINDS for signature in SIGNATURES.values() for _, kind in signature), SIGNATURES

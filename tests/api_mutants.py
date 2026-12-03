@@ -61,6 +61,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         'clock = entry["now"]',
         STORE,
     ),
+    "an entry's arguments reach SQLite unchecked": (
+        "store.py",
+        "                _check_args(op, args)\n",
+        "",
+        STORE,
+    ),
     "a dict key in a value turns into a string": (
         "store.py",
         '            if not isinstance(k, str):\n                raise TypeError(f"keys of a dict',

@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
 import clusterio
 from clusterio import store
 from clusterio.store import Store
@@ -99,3 +101,40 @@ def test_a_transactions_code_is_found_by_importing_its_module(tmp_path: Any, mon
         else:
             raise AssertionError(f"{missing} was applied")
     s.close()
+
+
+JUNK = [None, True, False, 0, -1, 3, 2**70, 1.5, -0.0, "", "x", "a/b", "d", [], ["a"], [1, [2]], {}, {"a": 1}]
+
+
+def junk_entry(rng: Any, index: int) -> str:
+    op = rng.choice(sorted(set(store.OPS) - {"call"}) + ["no_such_op"])
+    args = [rng.choice(JUNK) for _ in range(rng.randint(0, 5))]
+    return entry(f"f{index}" if rng.random() < 0.8 else None, rng.choice([1, 2, 1.5]), op, *args)
+
+
+def state(s: Store) -> list[Any]:
+    return [s.conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in ("dicts", "lists", "files")]
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_no_entry_stops_the_state_machine_and_every_node_computes_the_same(seed: int) -> None:
+    """Any well-formed entry, with any arguments, is an outcome: a value or an error, the same on every node.
+
+    An exception the store does not count as the entry's, such as a SQLite binding error, would stop every node
+    at once, since every node applies the same entry.
+    """
+    import random
+
+    rng = random.Random(seed)
+    entries = [junk_entry(rng, i) for i in range(400)]
+    a, b = Store(":memory:"), Store(":memory:")
+    try:
+        for k in range(0, len(entries), 7):
+            batch = entries[k : k + 7]
+            ra, rb = a.apply(k + 1, batch), b.apply(k + 1, batch)
+            assert [(r.value, r.error) for r in ra] == [(r.value, r.error) for r in rb]
+        assert state(a) == state(b)
+        assert a.meta("applied") == len(entries)
+    finally:
+        a.close()
+        b.close()
