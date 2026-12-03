@@ -272,3 +272,14 @@ def test_clusterio_run_join_starts_a_node_a_member_then_adds(tmp_path: Path) -> 
         assert out.strip() == "['a', 'b', 'c', 'd']"
     finally:
         nodes.close()
+
+
+def test_a_node_yet_to_join_cannot_add_members(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        ports = free_ports(2)
+        d = join(nodes, "d", f"127.0.0.1:{ports[0]}")
+        with pytest.raises(RuntimeError, match="not a member yet"):
+            d.add_member("e", f"127.0.0.1:{ports[1]}")
+    finally:
+        nodes.close()

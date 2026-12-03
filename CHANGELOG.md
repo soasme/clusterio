@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* Compact the log once 10,000 applied entries accumulate, keeping the last 1,000
+* Send a peer that needs a compacted entry the leader's store, in acknowledged chunks
+* Add members to a running cluster, one at a time: clusterio.add_member and CLUSTERIO_JOIN
+* Show a node's members, log length and snapshot index in status()
+* Check under faults that members added while nodes crash and the network splits lose nothing
+* Cancel a connection's task accepted as a transport stops
+* Check each model of make spec in a CI job of its own
+
 ## 0.2.0
 
 * Give the release's make check 20 minutes: it takes about 9
