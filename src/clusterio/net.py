@@ -1,7 +1,8 @@
 """Messages between nodes: length-prefixed JSON frames over TCP.
 
 Each node dials every peer and sends on that connection; it reads on the
-connections peers dial to it. A message waits, in a bounded queue, while its
+connections peers dial to it. A message waits, in a queue bounded in frames
+and bytes, while its
 peer is being dialled; messages to a peer that cannot be reached are
 dropped when the queue is full or the connection breaks: Raft sends again.
 
@@ -24,7 +25,8 @@ from typing import Any
 
 from .store import dumps
 
-QUEUE = 10_000
+QUEUE = 10_000  # frames waiting for one peer, at most
+QUEUE_BYTES = 64 * 2**20  # and their bytes, at most: a peer down for long must not fill memory
 MAX_FRAME = 256 * 2**20  # bytes; a larger frame closes the connection
 RETRY = 0.02
 DRAIN = 0.5
@@ -49,6 +51,7 @@ class Transport:
         self.addresses = addresses
         self.deliver = deliver
         self.queues: dict[str, asyncio.Queue[bytes]] = {}
+        self.queued: dict[str, int] = {}  # bytes in each peer's queue
         self.tasks: set[asyncio.Task[Any]] = set()
         self.server: asyncio.Server | None = None
         self.cluster = fingerprint(addresses)
@@ -59,6 +62,7 @@ class Transport:
         for peer in self.addresses:
             if peer != self.me:
                 self.queues[peer] = asyncio.Queue(QUEUE)
+                self.queued[peer] = 0
                 self.tasks.add(asyncio.create_task(self._dial(peer)))
 
     async def stop(self) -> None:
@@ -74,9 +78,17 @@ class Transport:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     def send(self, message: dict[str, Any]) -> None:
+        peer = message["dest"]
         frame = dumps({**message, "cluster": self.cluster}).encode()
+        if self.queued[peer] + len(frame) > QUEUE_BYTES:
+            return  # dropped: Raft sends again
         with contextlib.suppress(asyncio.QueueFull):
-            self.queues[message["dest"]].put_nowait(HEADER.pack(len(frame)) + frame)
+            self.queues[peer].put_nowait(HEADER.pack(len(frame)) + frame)
+            self.queued[peer] += HEADER.size + len(frame)
+
+    def _take(self, peer: str, frame: bytes) -> bytes:
+        self.queued[peer] -= len(frame)
+        return frame
 
     async def _dial(self, peer: str) -> None:
         queue = self.queues[peer]
@@ -89,12 +101,13 @@ class Transport:
             _nodelay(writer)
             try:
                 while True:
-                    writer.write(await queue.get())
+                    writer.write(self._take(peer, await queue.get()))
                     while not queue.empty():
-                        writer.write(queue.get_nowait())
+                        writer.write(self._take(peer, queue.get_nowait()))
                     await writer.drain()
             except (OSError, asyncio.IncompleteReadError):
-                _drain(queue)
+                while not queue.empty():
+                    self._take(peer, queue.get_nowait())
             finally:
                 writer.close()
 
@@ -126,11 +139,6 @@ class Transport:
         finally:
             self.tasks.discard(task)
             writer.close()
-
-
-def _drain(queue: asyncio.Queue[bytes]) -> None:
-    while not queue.empty():
-        queue.get_nowait()
 
 
 def _nodelay(writer: asyncio.StreamWriter) -> None:

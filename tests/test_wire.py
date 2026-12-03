@@ -180,3 +180,24 @@ def test_nodes_configured_with_other_peers_refuse_each_other(tmp_path: Path, cap
             with pytest.raises(Unavailable):
                 na.dict("d")["x"] = 1
     assert "configured with other peers" in caplog.text
+
+
+def test_messages_to_a_peer_that_is_down_are_bounded_in_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from clusterio import net
+
+    monkeypatch.setattr(net, "QUEUE_BYTES", 10_000)
+    pa, pb = free_ports(2)
+    t = net.Transport("a", {"a": f"127.0.0.1:{pa}", "b": f"127.0.0.1:{pb}"}, lambda m: None)
+
+    async def go() -> int:
+        await t.start()
+        for _ in range(1000):
+            t.send({"type": "append_entries", "dest": "b", "entry_values": ["x" * 100]})
+        queued = t.queued["b"]
+        await t.stop()
+        return queued
+
+    queued = asyncio.run(go())
+    assert 9_000 < queued <= 10_000
