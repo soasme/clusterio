@@ -65,7 +65,9 @@ clocks differ by much less than `ttl`. Nothing else depends on clocks.
 
 - Membership is fixed by `CLUSTERIO_PEERS`.
 - The log is not compacted, so it grows with every write.
-- Values are read and written whole; a file is held in memory.
+- Values are read and written whole; a file is held in memory. One write,
+  value and all, is at most 64 MiB of JSON (a file, about 48 MiB); a larger
+  one raises `ValueError`.
 - Traffic between nodes is neither authenticated nor encrypted.
 
 Each can come later without changing the API.

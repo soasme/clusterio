@@ -32,6 +32,7 @@ R = TypeVar("R")
 
 TICK = 0.01
 RETRY = 0.5
+MAX_ENTRY = 64 * 2**20  # bytes in one write's entry: it must fit a frame, escaped
 
 
 class Unavailable(TimeoutError):
@@ -256,6 +257,8 @@ class Cluster:
         self._check_open()
         rid = f"{self.node}:{self._boot}:{next(self._seq)}"
         entry = dumps({"id": rid, "now": time.time(), "op": [op, *args]})
+        if len(entry) > MAX_ENTRY:
+            raise ValueError(f"a write of {len(entry)} bytes is over clusterio's limit of {MAX_ENTRY} bytes")
         future: concurrent.futures.Future[Any] = concurrent.futures.Future()
         with self._writes_lock:
             self._writes.add(future)

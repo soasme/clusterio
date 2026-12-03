@@ -243,3 +243,31 @@ def test_a_lagging_follower_catches_up_in_few_round_trips(follower_terms: list[i
         assert deliveries < 40, "catching up one entry at a time"  # an election, a few backups, six batches of 256
         network = [r for m in network for r in (b if m["dest"] == "b" else a).receive(m)]
     assert b.log == a.log and a.commit_index == len(a.log)
+
+
+def test_a_follower_behind_by_large_entries_catches_up_in_frames_that_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Twenty entries of 1000 bytes, at most 2500 bytes a message: each message carries what fits, and they all arrive."""
+    from clusterio import replica
+
+    monkeypatch.setattr(replica, "BATCH_BYTES", 2500)
+    names = ["a", "b"]
+    stores = {x: Store(":memory:") for x in names}
+    stores["a"].save_vote(3, None)
+    stores["a"].write_log(1, [(3, "v" * 1000)] * 20)
+    stores["b"].save_vote(3, None)
+    a, b = Replica("a", names, stores["a"]), Replica("b", names, stores["b"])
+    network = a.timeout()
+    while network:
+        for m in network:
+            if m["type"] == "append_entries":
+                assert sum(len(v) for v in m["entry_values"]) <= 2500 or len(m["entry_values"]) == 1
+        network = [r for m in network for r in (b if m["dest"] == "b" else a).receive(m)]
+    assert b.log == a.log
+
+
+def test_one_entry_larger_than_the_batch_still_goes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clusterio import replica
+
+    monkeypatch.setattr(replica, "BATCH_BYTES", 10)
+    m = {"type": "append_entries", "entry_terms": [1, 1], "entry_values": ["x" * 50, "y"]}
+    assert replica.fit(m)["entry_values"] == ["x" * 50]

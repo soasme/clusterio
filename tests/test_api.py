@@ -348,3 +348,12 @@ def test_a_closed_node_refuses_every_call_and_wakes_its_waiters(tmp_path: Path) 
             call()
     assert c.status()["closed"] is True
     c.close()  # again: nothing happens
+
+
+def test_a_write_over_the_limit_is_refused(cluster: Cluster, monkeypatch: pytest.MonkeyPatch) -> None:
+    from clusterio import cluster as module
+
+    monkeypatch.setattr(module, "MAX_ENTRY", 1000)
+    with pytest.raises(ValueError, match="over clusterio's limit"):
+        cluster.dict("d")["k"] = "x" * 1000
+    assert "k" not in cluster.dict("d")

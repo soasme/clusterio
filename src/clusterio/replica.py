@@ -19,6 +19,7 @@ from .raft import NONE, Message, Node
 from .store import Store
 
 HEARTBEAT = 0.05
+BATCH_BYTES = 64 * 2**20  # entries in one append-entries message, at most, unless one entry is larger
 ELECTION = (0.15, 0.3)
 
 log = logging.getLogger("clusterio")
@@ -224,4 +225,28 @@ class Replica:
             self.heard = {}
         if any(m["type"] == "append_entries" for m in out):
             self.heartbeat_due = self.now + HEARTBEAT
-        return out
+        return [fit(m) for m in out]
+
+
+def fit(m: Message) -> Message:
+    """An append-entries message with only as many entries as fit BATCH_BYTES, and always one.
+
+    Sending fewer entries than the node chose is safe: the leader moves its
+    next index only by the answer, and a follower commits only what it
+    received. It keeps every frame under the network's limit, even escaped.
+    """
+    if m["type"] != "append_entries":
+        return m
+    values = m["entry_values"]
+    assert isinstance(values, list)
+    size, n = 0, 0
+    for v in values:
+        size += len(str(v))
+        if n and size > BATCH_BYTES:
+            break
+        n += 1
+    if n == len(values):
+        return m
+    terms = m["entry_terms"]
+    assert isinstance(terms, list)
+    return {**m, "entry_terms": terms[:n], "entry_values": values[:n]}
