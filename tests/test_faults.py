@@ -338,3 +338,36 @@ def test_a_queue_hands_no_item_out_twice_under_faults(tmp_path: Path, seed: int)
     assert len(got) == len(set(got)), "an item was got twice"
     missing = put - set(got)
     assert len(missing) <= failed_gets, f"{len(missing)} items lost, but only {failed_gets} gets failed"
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_every_lock_grant_has_its_own_token_under_faults(tmp_path: Path, seed: int) -> None:
+    """Leases may lapse and pass on under faults; fencing still holds, as no two grants share a token."""
+    h = Harness(tmp_path, 300 + seed)
+    tokens: list[int] = []
+    lock = threading.Lock()
+
+    def op(node: Cluster, rng: random.Random, i: int) -> None:
+        held = node.lock("resource", ttl=0.5)
+        try:
+            if not held.acquire(timeout=1):
+                return
+        except (Unavailable, RuntimeError):
+            return
+        token = held.token
+        assert token is not None
+        with lock:
+            tokens.append(token)
+        time.sleep(rng.uniform(0, 0.05))  # work, during which the lease may lapse
+        try:
+            held.release()
+        except (Unavailable, RuntimeError):
+            pass
+
+    try:
+        run_clients(h, 6.0, op)
+        converge(h)
+    finally:
+        h.close()
+    assert len(tokens) > 20
+    assert len(tokens) == len(set(tokens)), "two grants had one token"
