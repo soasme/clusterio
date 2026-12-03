@@ -57,10 +57,19 @@ def test_a_node_added_after_compaction_gets_a_snapshot(tmp_path: Path, monkeypat
         [port] = free_ports(1)
         d = join(nodes, "d", f"127.0.0.1:{port}")
         member.add_member("d", f"127.0.0.1:{port}")
+        added_at = member.status()["applied"]  # the entry that added d is at or before it
         eventually(lambda: d.status()["applied"] >= member.status()["commit_index"], timeout=20)
         assert d.status()["snapshot_index"] > 0
         assert dict(d.dict("d")) == {str(k): k for k in range(200)}
-        assert d.status()["members"] == ["a", "b", "c", "d"]  # the snapshot holds the configuration
+        assert d.status()["members"] == ["a", "b", "c", "d"]
+        # Once the entry that added it is compacted away, only its data says who the members are: restarted, it
+        # still knows, from the configuration the snapshot brought.
+        for k in range(100):
+            member.dict("more")[str(k)] = k
+        eventually(lambda: d.status()["snapshot_index"] >= added_at, timeout=20)
+        nodes.nodes.pop("d").close()
+        d = nodes.nodes["d"] = Cluster(node="d", peers={**nodes.peers, "d": f"127.0.0.1:{port}"}, data=tmp_path / "d")
+        assert d.status()["members"] == ["a", "b", "c", "d"]
     finally:
         nodes.close()
 
