@@ -276,8 +276,9 @@ class Cluster:
         self._check_open()
         rid = f"{self.node}:{self._boot}:{next(self._seq)}"
         entry = dumps({"id": rid, "now": time.time(), "op": [op, *args]}, store.ENTRY_DEPTH)
-        if len(entry) > MAX_ENTRY:
-            raise ValueError(f"a write of {len(entry)} bytes is over clusterio's limit of {MAX_ENTRY} bytes")
+        size = store.utf8_size(entry)
+        if size > MAX_ENTRY:
+            raise ValueError(f"a write of {size} bytes is over clusterio's limit of {MAX_ENTRY} bytes")
         future: concurrent.futures.Future[Any] = concurrent.futures.Future()
         with self._writes_lock:
             self._writes.add(future)

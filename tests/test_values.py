@@ -236,3 +236,33 @@ def test_a_follower_drops_entries_the_log_cannot_hold(tmp_path: Path) -> None:
         assert healthy(follower)
     finally:
         nodes.close()
+
+
+def test_limits_count_bytes_not_characters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A character outside the BMP is one str character and four UTF-8 bytes: counted as one, an entry under the
+    limit could make a frame over the network's, which a peer refuses; the entry would never replicate."""
+    from clusterio import cluster, net, replica
+
+    monkeypatch.setattr(cluster, "MAX_ENTRY", 4_000)  # the same ratio as clusterio's: 64 MiB, 64 MiB, 256 MiB
+    monkeypatch.setattr(replica, "BATCH_BYTES", 4_000)
+    monkeypatch.setattr(net, "MAX_FRAME", 16_000)
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.nodes[nodes.leader()]
+        with pytest.raises(ValueError, match="over clusterio's limit"):
+            leader.dict("d")["big"] = "𝄞" * 3_900  # 3,900 characters, 15,600 bytes
+        for i in range(6):
+            leader.dict("d")[f"k{i}"] = "𝄞" * 900  # under the limit: 3,600 bytes, and batched by bytes
+        leader.dict("d")["quotes"] = '"\\' * 900  # escaped twice in a frame: still under its limit
+        for c in nodes.nodes.values():
+            assert c.wait_for(lambda c=c: len(c.dict("d")) == 7, timeout=10)
+    finally:
+        nodes.close()
+
+
+def test_a_batch_is_cut_by_bytes() -> None:
+    from clusterio import replica
+
+    message = {"type": "append_entries", "entry_terms": [1] * 4, "entry_values": ["𝄞" * (replica.BATCH_BYTES // 8)] * 4}
+    fitted = replica.fit(message)
+    assert len(fitted["entry_values"]) == 2  # two entries of a quarter of the limit each, in bytes

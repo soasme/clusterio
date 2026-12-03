@@ -78,6 +78,11 @@ def _check_utf8(text: str) -> None:
             raise ValueError(f"a string holds {text[e.start : e.end]!r}, which is not Unicode text") from None
 
 
+def utf8_size(text: str) -> int:
+    """The bytes of ``text`` in UTF-8, as the log, a frame and the disk hold it."""
+    return len(text) if text.isascii() else len(text.encode("utf-8"))
+
+
 def is_utf8(text: str) -> bool:
     """Whether SQLite can store ``text``: it has no lone surrogate."""
     try:

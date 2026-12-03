@@ -16,7 +16,7 @@ from typing import Any
 
 from . import raft
 from .raft import NONE, Message, Node
-from .store import Store, is_utf8
+from .store import Store, is_utf8, utf8_size
 
 HEARTBEAT = 0.05
 BATCH_BYTES = 64 * 2**20  # entries in one append-entries message, at most, unless one entry is larger
@@ -241,7 +241,7 @@ def fit(m: Message) -> Message:
     assert isinstance(values, list)
     size, n = 0, 0
     for v in values:
-        size += len(str(v))
+        size += utf8_size(v) if isinstance(v, str) else len(str(v))
         if n and size > BATCH_BYTES:
             break
         n += 1
