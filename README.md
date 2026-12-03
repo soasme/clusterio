@@ -150,6 +150,7 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 | `clusterio.sync()` | Make the reads that follow see every write completed before |
 | `clusterio.wait_for(predicate, timeout=None)` | Block until `predicate()` holds of this node's data |
 | `clusterio.now()` | The time; in a transaction, the same on every node |
+| `clusterio.status()` | This node's role, term, leader and progress, for health checks |
 | `clusterio.Cluster(node, peers, data)` | The node behind all of these, for use as a library |
 | `clusterio run [APP]` | Start a node, then call `APP`'s function on it |
 

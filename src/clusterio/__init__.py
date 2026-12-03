@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable
-from typing import ParamSpec, TypeVar
+from typing import Any, ParamSpec, TypeVar
 
 from .cluster import Cluster, Unavailable, default, now
 from .coordination import Barrier, BrokenBarrierError, Event, Lock, Queue, Semaphore, Set
@@ -45,6 +45,7 @@ __all__ = [
     "remove",
     "semaphore",
     "set",
+    "status",
     "sync",
     "transaction",
     "wait_for",
@@ -112,6 +113,11 @@ def queue(name: str, maxsize: int = 0) -> Queue:
 def set(name: str) -> Set:
     """The set called ``name``, shared by the cluster."""
     return Set(default, name)
+
+
+def status() -> builtins.dict[str, Any]:
+    """What this node knows of itself and the cluster. See ``Cluster.status``."""
+    return default().status()
 
 
 def sync() -> None:

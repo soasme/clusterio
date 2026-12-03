@@ -100,6 +100,21 @@ This process's node of a cluster. It has the functions above as methods,
 and `leader`, `close()` and the context-manager protocol. See
 [Embedding](embedding.md).
 
+### clusterio.status()
+
+What this node knows of itself and the cluster, as a dict: `node`, `peers`,
+`role` (`leader`, `candidate` or `follower`), `term`, `leader`,
+`commit_index`, `applied`, `log_length`, `heard` (on a leader, the seconds
+since each peer last answered) and `failed` (True once the node has stopped
+after an error it logged). For health checks:
+
+```python
+import clusterio
+
+status = clusterio.status()
+print(status["role"], status["leader"], status["applied"])
+```
+
 ### clusterio.Unavailable
 
 Raised by a write that cannot reach a majority within the cluster's

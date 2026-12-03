@@ -159,6 +159,38 @@ class Cluster:
     def _self(self) -> Cluster:
         return self
 
+    def status(self) -> builtins.dict[str, Any]:
+        """What this node knows of itself and the cluster, taken between two of its steps.
+
+        ``role`` is ``leader``, ``candidate`` or ``follower``; ``commit_index``
+        is how many entries this node knows committed, and ``applied`` how
+        many it has applied. On a leader, ``heard`` gives the seconds since
+        each peer last answered. ``failed`` is True once the node has
+        stopped, after an error it logged.
+        """
+
+        def snapshot() -> builtins.dict[str, Any]:
+            now = time.monotonic()
+            r = self.raft
+            return {
+                "node": self.node,
+                "peers": sorted(self.peers),
+                "role": r.role,
+                "term": r.term,
+                "leader": r.leader,
+                "commit_index": r.commit_index,
+                "applied": r.applied,
+                "log_length": len(r.node.terms),
+                "heard": {p: round(now - t, 3) for p, t in sorted(r.heard.items())} if r.role == "leader" else {},
+                "failed": self._failed,
+            }
+
+        if not self._loop.is_running():  # closed: nothing changes it any more
+            return snapshot()
+        future: concurrent.futures.Future[builtins.dict[str, Any]] = concurrent.futures.Future()
+        self._loop.call_soon_threadsafe(lambda: future.set_result(snapshot()))
+        return future.result(self.timeout)
+
     @property
     def leader(self) -> str | None:
         """The node this node follows, or None during an election."""

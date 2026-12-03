@@ -333,3 +333,19 @@ def test_a_read_after_sync_sees_every_write_that_completed_before_it(nodes: Node
         leader.dict("d")["k"] = i
         follower.sync()
         assert follower.dict("d")["k"] == i
+
+
+def test_status(nodes: Nodes) -> None:
+    leader = nodes.leader()
+    nodes.nodes[leader].dict("d")["k"] = 1
+    for c in nodes.nodes.values():
+        c.sync()
+    statuses = {n: c.status() for n, c in nodes.nodes.items()}
+    for n, st in statuses.items():
+        assert st["node"] == n and st["peers"] == ["a", "b", "c"] and st["leader"] == leader
+        assert st["role"] == ("leader" if n == leader else "follower")
+        assert st["applied"] == st["commit_index"] <= st["log_length"]
+        assert st["failed"] is False
+    assert set(statuses[leader]["heard"]) == set(nodes.nodes) - {leader}
+    assert all(0 <= t < 1 for t in statuses[leader]["heard"].values())
+    assert len({st["term"] for st in statuses.values()}) == 1
