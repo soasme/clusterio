@@ -383,8 +383,8 @@ class Barrier:
             return b["generation"] != generation or b["broken"]
 
         if not self._cluster().wait_for(released, _left(deadline)):
+            # Break it, unless the last party arrived meanwhile: then it released, and so do we.
             self._break(self.name, generation)
-            raise BrokenBarrierError
         b = self._now()
         if (b["generation"] == generation and b["broken"]) or generation in b["reset"]:
             raise BrokenBarrierError

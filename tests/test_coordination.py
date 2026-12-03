@@ -431,3 +431,21 @@ def test_a_lapsed_holder_has_a_lower_token_than_the_next(cluster: Cluster) -> No
     assert lock.acquire(timeout=2)
     assert lock.token is not None and lock.token > stale
     lock.release()
+
+
+def test_a_waiter_whose_timeout_races_the_last_arrival_is_released(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The waiter times out, but the last party arrives before its break: the barrier released, so wait returns."""
+    b = cluster.barrier("race", 2)
+    last = cluster.barrier("race", 2)
+    original = cluster.wait_for
+
+    def late(predicate, timeout=None):  # type: ignore[no-untyped-def]
+        last.wait(5)  # the last party arrives just as the waiter gives up
+        return False
+
+    monkeypatch.setattr(cluster, "wait_for", late)
+    assert b.wait(0.01) == 0
+    monkeypatch.setattr(cluster, "wait_for", original)
+    assert not b.broken
