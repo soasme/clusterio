@@ -257,3 +257,27 @@ def test_every_node_runs_a_transaction_as_deep_in_its_stack(tmp_path: Path) -> N
         assert back.dict("depths") == leader.dict("depths")
     finally:
         nodes.close()
+
+
+def test_a_nodes_data_serves_only_that_node_of_that_cluster(tmp_path: Path) -> None:
+    """Run as another node or with other members, its term, vote and log could break Raft's safety."""
+    pa, pb, pc = free_ports(3)
+    peers = {"a": f"127.0.0.1:{pa}", "b": f"127.0.0.1:{pb}", "c": f"127.0.0.1:{pc}"}
+    Cluster(node="a", peers=peers, data=tmp_path / "a").close()
+    with Cluster(data=tmp_path / "alone") as c:
+        c.dict("d")["k"] = 1
+    for node, members, data in [
+        ("b", peers, "a"),  # another node of the same cluster
+        ("a", {**peers, "d": "127.0.0.1:1"}, "a"),  # other members: another majority
+        ("a", {"a": peers["a"], "b": peers["b"]}, "a"),
+        ("local", None, "a"),  # alone
+        ("a", peers, "alone"),  # a lone node's data, which committed alone, joining a cluster
+    ]:
+        before = threading.active_count()
+        with pytest.raises(ValueError, match="serves only that node of that cluster"):
+            Cluster(node=node, peers=members, data=tmp_path / data)
+        eventually(lambda before=before: threading.active_count() <= before)
+    moved = {**peers, "a": f"127.0.0.1:{free_ports(1)[0]}"}  # the same members at another address: fine
+    Cluster(node="a", peers=moved, data=tmp_path / "a").close()
+    with Cluster(data=tmp_path / "alone") as c:
+        assert c.dict("d")["k"] == 1

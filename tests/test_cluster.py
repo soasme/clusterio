@@ -255,7 +255,7 @@ def test_clusterio_run_with_options_and_a_file(tmp_path: Path) -> None:
 
 def test_clusterio_run_passes_the_arguments_after_the_app(tmp_path: Path) -> None:
     (tmp_path / "app.py").write_text("import sys\n\ndef main():\n    print(sys.argv)\n")
-    for extra in (["--", "-x", "1"], ["--node", "n"]):
+    for k, extra in enumerate((["--", "-x", "1"], ["--node", "n"])):
         done = subprocess.run(
             [
                 sys.executable,
@@ -264,7 +264,7 @@ def test_clusterio_run_passes_the_arguments_after_the_app(tmp_path: Path) -> Non
                 "run",
                 str(tmp_path / "app.py"),
                 "--data",
-                str(tmp_path / "d"),
+                str(tmp_path / f"d{k}"),  # a node's data is its own: another node name, other data
                 *extra,
             ],
             capture_output=True,

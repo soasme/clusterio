@@ -63,5 +63,12 @@ unit's environment. Keep `CLUSTERIO_DATA` on a disk that survives restarts:
 a node that restarts with its data rejoins at once, while a node that loses
 its data is a new, empty node with an old name.
 
+A node's data serves only that node of that cluster. A node started on data
+written as another node, or with other members (`CLUSTERIO_PEERS` naming
+other nodes), raises `ValueError` rather than vote with another node's state
+or count another cluster's majority. Changing a node's address is fine: only
+the names count. clusterio does not change a cluster's members; to change
+them, start the new cluster from new data.
+
 clusterio's traffic is not encrypted or authenticated. Run it on a private
 network, or a VPN such as WireGuard or Tailscale between the hosts.

@@ -307,6 +307,7 @@ class Cluster:
         asyncio.set_event_loop(self._loop)
         try:
             self.store = Store(self.path)
+            self.store.claim(self.node, sorted(self.peers))
             self.raft = Replica(self.node, sorted(self.peers), self.store)
             self.transport: Transport | None = None
             if len(self.peers) > 1:
@@ -316,6 +317,8 @@ class Cluster:
             self._apply()
             ticker = self._loop.create_task(self._tick())
         except BaseException as e:
+            if getattr(self, "store", None) is not None:
+                self.store.close()
             self._started.set_exception(e)
             return
         self._started.set_result(None)

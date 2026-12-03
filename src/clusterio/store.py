@@ -137,6 +137,25 @@ class Store:
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return default if row is None else row[0]
 
+    def claim(self, node: str, members: list[str]) -> None:
+        """Bind this data to ``node`` of a cluster of ``members``, or check it is bound to them.
+
+        Raft's state is a node's own: the same data run as another node, or
+        with other members, could vote twice in a term or count a majority
+        of another cluster. Members are named, not addressed: a node may move.
+        """
+        with self._tx():
+            known = self.meta("node"), self.meta("members")
+            claimed = node, dumps(sorted(members))
+            if known == (None, None):
+                self.conn.executemany("INSERT INTO meta VALUES (?, ?)", [("node", node), ("members", claimed[1])])
+            elif known != claimed:
+                raise ValueError(
+                    f"{self.path} holds node {known[0]!r} of a cluster of {known[1]}, not node {node!r} of {claimed[1]}:"
+                    " a node's data serves only that node of that cluster (clusterio does not change members);"
+                    " start any other from new data"
+                )
+
     def save_vote(self, term: int, voted_for: str | None) -> None:
         with self._tx():
             self.conn.executemany(
