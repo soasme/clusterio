@@ -84,8 +84,21 @@ def new_commit_index(agreed: int, agreed_term: int, current_term: int, commit_in
     return agreed if agreed > commit_index and agreed_term == current_term else commit_index
 
 
-def next_index_after_reject(next_index: int, match_index: int) -> int:
-    return max(next_index - 1, match_index + 1)
+def reject_hint(terms: list[int], prev_log_index: int) -> int:
+    """Where a follower whose log check failed may match the leader's log (§5.3, its end).
+
+    Past the end of its log, at its last entry; otherwise before every entry
+    of the term that conflicts, which in a log in term order is the number
+    of entries of earlier terms. The leader sends from the entry after it.
+    """
+    if prev_log_index > len(terms):
+        return len(terms)
+    return len([t for t in terms if t < terms[prev_log_index - 1]])
+
+
+def next_index_after_reject(next_index: int, match_index: int, hint: int) -> int:
+    """Back up to the follower's hint, but never past what it is known to match."""
+    return max(min(next_index - 1, hint + 1), match_index + 1)
 
 
 # The node: the code that runs, with its specification on it. It does no
@@ -387,6 +400,7 @@ class Node:
         self.role = "follower"
         self.leader = source
         if not append_log_ok(prev_log_index, prev_log_term, term_of(self.terms, prev_log_index)):
+            hint = reject_hint(self.terms, prev_log_index)
             return [
                 {
                     "type": "appended",
@@ -394,7 +408,7 @@ class Node:
                     "source": self.id,
                     "dest": source,
                     "success": False,
-                    "match_index": 0,
+                    "match_index": hint,  # on a rejection: where this node may match
                 }
             ]
         for k in range(len(entry_terms)):
@@ -452,7 +466,9 @@ class Node:
                     for p in ready
                 ]
         if not success:
-            self.next_index[source] = next_index_after_reject(self.next_index[source], self.match_index[source])
+            self.next_index[source] = next_index_after_reject(
+                self.next_index[source], self.match_index[source], match_index
+            )
         # Send again if it rejected, lags, or missed a commit while its answer was on the way.
         if not success or self.next_index[source] <= len(self.terms) or self.told[source] < self.commit_index:
             self.waiting = self.waiting | {source}
@@ -811,7 +827,9 @@ class RaftSpec(Protocol):
                             s.network[k][3],
                             s.network[k][2],
                             1 if s.accepts(s.network[k]) else 0,
-                            s.network[k][4] + (len(s.network[k]) - 7) // 2 if s.accepts(s.network[k]) else 0,
+                            s.network[k][4] + (len(s.network[k]) - 7) // 2
+                            if s.accepts(s.network[k])
+                            else reject_hint([e[0] for e in s.log[s.network[k][3]]], s.network[k][4]),
                         )
                     ],
                 )
@@ -856,6 +874,7 @@ class RaftSpec(Protocol):
                                 else next_index_after_reject(
                                     s.next_index[s.network[k][3]][s.network[k][2]],
                                     s.match_index[s.network[k][3]][s.network[k][2]],
+                                    s.network[k][5],
                                 )
                             ),
                         },

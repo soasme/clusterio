@@ -44,6 +44,10 @@ MUTANTS = {
         "return log_length == prev_log_index or my_term_at_next != entry_term",
         "return log_length == prev_log_index",
     ),
+    "back up one entry at a time": (
+        "return max(min(next_index - 1, hint + 1), match_index + 1)",
+        "return max(next_index - 1, match_index + 1)",
+    ),
     # In the node's bodies.
     "forget the vote it gave": ("            self.voted_for = source\n", "            pass\n"),
     "truncate the terms but not the values": ("                    self.values.pop()\n", ""),

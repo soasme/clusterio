@@ -224,3 +224,22 @@ def test_a_follower_commits_only_what_it_matched() -> None:
         }
     )
     assert b.commit_index == 1
+
+
+@pytest.mark.parametrize("follower_terms", [[1] * 10, [1] * 10 + [2] * 500, [1] * 1500])
+def test_a_lagging_follower_catches_up_in_few_round_trips(follower_terms: list[int]) -> None:
+    """Behind by 1500 entries, or holding 500 of a term the leader never saw: a handful of round trips, not one per entry."""
+    names = ["a", "b"]
+    stores = {x: Store(":memory:") for x in names}
+    stores["a"].save_vote(3, None)
+    stores["a"].write_log(1, [(1, "x")] * 10 + [(3, "y")] * 1500)
+    stores["b"].save_vote(3, None)
+    stores["b"].write_log(1, [(t, "x" if t == 1 else "z") for t in follower_terms])
+    a, b = Replica("a", names, stores["a"]), Replica("b", names, stores["b"])
+    network = a.timeout()
+    deliveries = 0  # one way; a round trip is two
+    while network:
+        deliveries += 1
+        assert deliveries < 40, "catching up one entry at a time"  # an election, a few backups, six batches of 256
+        network = [r for m in network for r in (b if m["dest"] == "b" else a).receive(m)]
+    assert b.log == a.log and a.commit_index == len(a.log)
