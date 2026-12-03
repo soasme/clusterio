@@ -104,6 +104,8 @@ def _undo(undo: Callable[[R], object], result: R) -> None:
 
 async def _wait_for(cluster: Cluster, predicate: Callable[[], object], timeout: float | None = None) -> bool:
     """Wait until ``predicate()`` is true of this node's data, without blocking the event loop."""
+    if timeout is not None and timeout != timeout:
+        raise ValueError("Invalid value NaN (not a number)")  # as asyncio and threading say it
     loop = asyncio.get_running_loop()
     changed = asyncio.Event()
 

@@ -307,3 +307,12 @@ def test_module_functions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         assert run(main()) == 1
     finally:
         clusterio.cluster.default().close()
+
+
+def test_wait_for_raises_for_a_nan_timeout_and_takes_a_negative_one_as_none_left(cluster: Cluster) -> None:
+    async def main() -> bool:
+        with pytest.raises(ValueError, match="NaN"):
+            await cluster.aio.wait_for(lambda: False, timeout=float("nan"))
+        return await cluster.aio.wait_for(lambda: False, timeout=-1)
+
+    assert run(main()) is False
