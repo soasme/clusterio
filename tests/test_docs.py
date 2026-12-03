@@ -93,14 +93,14 @@ def test_kv(tmp_path: Path) -> None:
 
 
 def test_queue(tmp_path: Path) -> None:
-    assert run("queue.py:produce", tmp_path).wait(30) == 0
-    assert run("queue.py:work", tmp_path).wait(30) == 0
+    assert run("work_queue.py:produce", tmp_path).wait(30) == 0
+    assert run("work_queue.py:work", tmp_path).wait(30) == 0
     sys.path.insert(0, str(ROOT / "examples"))
     from clusterio import Cluster
 
     with Cluster(data=tmp_path / "data") as c:
         assert dict(c.dict("results")) == {str(n): n * n for n in range(10)}
-        assert list(c.list("jobs")) == []
+        assert c.queue("jobs").empty()
 
 
 def test_cron_runs_each_job_once_per_period(tmp_path: Path) -> None:

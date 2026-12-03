@@ -46,10 +46,39 @@ function that is not defined at a module's top level. See
 
 ### clusterio.lock(name, ttl=10.0)
 
-The lock called `name`: a `Lock` with `acquire(blocking=True, timeout=-1)`,
-`release()`, `locked()` and the context-manager protocol, as
-`threading.Lock`. It is held for `ttl` seconds and renewed every `ttl / 3`
-while held. See [Locks](locks.md).
+The lock called `name`: a `Lock`, as `threading.Lock`, held by one holder
+in the cluster at a time. A lease of `ttl` seconds, renewed every `ttl / 3`
+while held. See [Coordination](coordination.md#locks-and-semaphores).
+
+### clusterio.semaphore(name, value=1, ttl=10.0)
+
+The semaphore called `name`: a `Semaphore` of `value` permits, as
+`threading.BoundedSemaphore`, each a lease as a lock is.
+
+### clusterio.event(name)
+
+The event called `name`: an `Event`, as `threading.Event`.
+
+### clusterio.barrier(name, parties, timeout=None)
+
+The barrier called `name`: a `Barrier` for `parties` parties, as
+`threading.Barrier`. Raises `clusterio.BrokenBarrierError`.
+
+### clusterio.queue(name, maxsize=0)
+
+The queue called `name`: a `Queue` of JSON values, as `queue.Queue`,
+without `task_done` and `join`. Raises `queue.Empty` and `queue.Full`.
+
+### clusterio.set(name)
+
+The set called `name`: a `Set`, a `collections.abc.MutableSet` of JSON
+values.
+
+### clusterio.wait_for(predicate, timeout=None)
+
+Block until `predicate()` is true of this node's copy of the data, calling
+it again each time this node applies entries; `False` if `timeout` passes
+first. Not in a transaction.
 
 ### clusterio.now()
 

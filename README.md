@@ -6,7 +6,8 @@
 
 <p align="center">
   <strong>Build distributed applications with the Python you know.</strong><br>
-  A shared <code>dict</code>, <code>list</code> and file system across hosts, transactions and locks,
+  A shared <code>dict</code>, <code>list</code>, <code>set</code> and file system across hosts, transactions,
+  and <code>threading</code>'s locks, queues and barriers,
   on a model-checked Raft core. Pure Python.
 </p>
 
@@ -46,14 +47,16 @@ files, and keeps working when one host dies.
 
 ## Why clusterio
 
-- **Familiar.** `dict`, `list`, `open`, `threading.Lock`. No client
+- **Familiar.** `dict`, `list`, `set`, `open`, `threading.Lock`,
+  `queue.Queue`. No client
   library, query language or schema to learn.
 - **Nothing to operate.** No ZooKeeper, etcd or Redis. Each process that
   imports clusterio is a node; `pip install clusterio` is the whole setup.
 - **Peer-to-peer and fast.** Every node holds the whole state, so reads are
   local SQLite queries. Writes take about a millisecond.
-- **Coordination built in.** Transactions and leased locks: enough to build
-  an etcd, a job queue or a cron scheduler in an afternoon.
+- **Coordination built in.** Transactions, and the lock, semaphore, event,
+  barrier and queue of `threading` and `queue`, across hosts: enough to
+  build an etcd, a job queue or a cron scheduler in an afternoon.
 - **Verified, not just tested.** The Raft node that runs carries its own
   [Temporal Typing](https://temporal-typing.julin.ai/) specification, and
   [Tanny](https://tanny.julin.ai/) model-checks its method bodies against
@@ -91,14 +94,19 @@ if claim("nightly-report", "host-a"):
     print("exactly one host gets here")
 ```
 
-A lock has one holder in the cluster at a time, and lapses if its holder
-dies:
+Threads anywhere in the cluster coordinate as threads in one process do.
+A lock has one holder at a time, and lapses if its holder dies; a queue
+gives each item to one `get`, on whichever host:
 
 ```python
 import clusterio
 
 with clusterio.lock("scheduler", ttl=10):
     print("one scheduler, wherever it runs")
+
+jobs = clusterio.queue("jobs")
+jobs.put({"url": "https://example.com"})
+print(jobs.get(timeout=5))
 ```
 
 ## From one host to three
@@ -134,7 +142,12 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 | `clusterio.open(path, mode="r", encoding=None)` | A shared file; modes `r`, `w`, `a`, each with or without `b` |
 | `clusterio.listdir(path="")`, `clusterio.remove(path)` | As `os.listdir` and `os.remove` |
 | `@clusterio.transaction` | Run a function atomically on every node |
+| `clusterio.set(name)` | A shared `set` of JSON values |
 | `clusterio.lock(name, ttl=10)` | A lock with a lease, used as `threading.Lock` |
+| `clusterio.semaphore(name, value, ttl=10)` | As `threading.BoundedSemaphore`, each permit a lease |
+| `clusterio.event(name)`, `clusterio.barrier(name, parties)` | As `threading.Event` and `threading.Barrier` |
+| `clusterio.queue(name, maxsize=0)` | As `queue.Queue`: each item to one `get`, on any host |
+| `clusterio.wait_for(predicate, timeout=None)` | Block until `predicate()` holds of this node's data |
 | `clusterio.now()` | The time; in a transaction, the same on every node |
 | `clusterio.Cluster(node, peers, data)` | The node behind all of these, for use as a library |
 | `clusterio run [APP]` | Start a node, then call `APP`'s function on it |
@@ -143,7 +156,7 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 
 - [An etcd-like key-value server](examples/kv.py) over HTTP, with
   compare-and-set.
-- [A work queue](examples/queue.py): each job taken by one worker, on any
+- [A work queue](examples/work_queue.py): each job got by one worker, on any
   host.
 - [A cron scheduler](examples/cron.py): every host runs it, each job runs
   once per period.
@@ -169,9 +182,11 @@ Raft is easy to get almost right, so clusterio checks itself in layers:
 | The node is its specification | `raft.Node`, the code that runs, carries Temporal Typing clauses; Tanny checks its method bodies against them for every message a model gives |
 | Model checking a cluster | Tanny explores every state of bounded models of a cluster and checks Election Safety, Leader Append-Only, Log Matching, Leader Completeness and State Machine Safety, with the node's decision functions |
 | Simulation | Real nodes on a network that loses, repeats and reorders messages, with crashes: the node's own clauses and the five properties after every step |
-| Mutants | Eleven planted Raft bugs, Figure 8 among them: the tests or the model checker must catch each |
-| Differential | `Dict` and `List` against `dict` and `list` on random operations |
-| Integration | Real clusters over TCP and real processes: failover, restarts, locks, `clusterio run` |
+| Faults, checked as Jepsen does | Real three-node clusters over TCP under partitions, crashes, loss, delay and repetition: histories of reads, writes and compare-and-sets checked linearizable; no acknowledged write lost or applied twice; every node converges after healing |
+| Hostile input | Random and malformed messages leave a node unchanged or keep every clause of its specification; garbage on its port, and nodes configured with other peers, are refused |
+| Mutants | Twelve planted Raft bugs, Figure 8 among them: the tests or the model checker must catch each |
+| Differential | `Dict`, `List`, `Set`, `Queue`, `Lock`, `Semaphore`, `Event` and `Barrier` against their builtin and `threading` namesakes on random operations |
+| Integration | Real clusters over TCP and real processes: failover, restarts, coordination across nodes, `clusterio run` |
 | Docs | Every Python example in this README and the docs runs |
 
 Read more in [Correctness](https://clusterio.julin.ai/correctness/).

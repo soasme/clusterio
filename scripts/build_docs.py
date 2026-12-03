@@ -45,7 +45,13 @@ PAGES = [
         "Transactions",
         "Functions that run atomically on every node, in log order, and clusterio.now().",
     ),
-    ("Guide", "locks", "locks.md", "Locks", "Leased locks, used as threading.Lock, that lapse when their holder dies."),
+    (
+        "Guide",
+        "coordination",
+        "coordination.md",
+        "Coordination",
+        "Lock, Semaphore, Event, Barrier, Queue and Set, as threading and queue have them, across the cluster.",
+    ),
     (
         "Guide",
         "configuration",

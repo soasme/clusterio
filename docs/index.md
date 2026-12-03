@@ -55,7 +55,7 @@ imports clusterio is a node.
 ## Where next
 
 - [Quick start](quickstart.md): from one script to three nodes in five minutes.
-- [Shared data](data.md), [Transactions](transactions.md) and [Locks](locks.md): the guide.
+- [Shared data](data.md), [Transactions](transactions.md) and [Coordination](coordination.md): the guide.
 - [Examples](examples.md): a key-value server, a work queue and a cron scheduler.
 - [Consistency](consistency.md): what clusterio guarantees, and what it does not.
 

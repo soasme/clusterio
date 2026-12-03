@@ -46,7 +46,7 @@ none it acknowledged.
 
 `clusterio.now()` in a transaction is the time the leader stamped on the
 entry. Leases compare it with the holders' clocks, so
-[locks](locks.md) assume the clocks differ by much less than `ttl`. Nothing
+[locks and semaphores](coordination.md#locks-and-semaphores) assume the clocks differ by much less than `ttl`. Nothing
 else depends on clocks.
 
 ## Limits

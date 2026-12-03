@@ -1,0 +1,406 @@
+"""Lock, Semaphore, Event, Barrier, Queue and Set: each against its namesake in threading, queue and builtins.
+
+On one node, a random sequence of calls gives the same results and raises
+the same exceptions as the namesake. Across three nodes, threads on every
+node coordinate as threads in one process would.
+"""
+
+from __future__ import annotations
+
+import queue
+import random
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_api import outcome
+from test_cluster import Nodes
+
+import clusterio
+from clusterio import BrokenBarrierError, Cluster
+
+
+@pytest.fixture
+def cluster(tmp_path: Path) -> Iterator[Cluster]:
+    with Cluster(data=tmp_path) as c:
+        yield c
+
+
+@pytest.fixture
+def nodes(tmp_path: Path) -> Iterator[Nodes]:
+    n = Nodes(tmp_path)
+    yield n
+    n.close()
+
+
+def run(threads: list[threading.Thread], timeout: float = 30) -> None:
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout)
+        assert not t.is_alive(), "a thread is still blocked"
+
+
+# Set
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_set_behaves_like_set(cluster: Cluster, seed: int) -> None:
+    rng = random.Random(seed)
+    shared, model = cluster.set("s"), set()
+    values = [0, 1, 2, "a", "b", None, 1.0, True, 2.5, -3]
+    for _ in range(150):
+        v = rng.choice(values)
+        op = rng.randrange(8)
+        if op == 0:
+            shared.add(v)
+            model.add(v)
+        elif op == 1:
+            assert outcome(shared.remove, v) == outcome(model.remove, v)
+        elif op == 2:
+            shared.discard(v)
+            model.discard(v)
+        elif op == 3:
+            got = outcome(shared.pop)
+            if got[0] == "ok":
+                model.remove(got[1])
+            else:
+                assert got == outcome(model.pop)
+        elif op == 4:
+            more = rng.sample(values, 3)
+            shared.update(more)
+            model.update(more)
+        elif op == 5 and rng.random() < 0.1:
+            shared.clear()
+            model.clear()
+        assert len(shared) == len(model)
+        assert (v in shared) == (v in model)
+        assert shared == model
+        assert sorted(map(repr, shared)) == sorted(map(repr, model)) or set(shared) == model
+    other = {1, "a", "z"}
+    assert shared | other == model | other
+    assert shared & other == model & other
+    assert shared - other == model - other
+    assert (shared <= model | other) and shared.isdisjoint({"never"})
+
+
+def test_set_refuses_what_json_cannot_hold(cluster: Cluster) -> None:
+    s = cluster.set("s")
+    with pytest.raises(TypeError):
+        s.add(object())
+    assert object() not in s
+    assert [] not in s  # unhashable: not an element, as for set it raises; here it is simply absent
+
+
+def test_set_pop_hands_each_element_to_one_node(nodes: Nodes) -> None:
+    clusters = list(nodes.nodes.values())
+    sets = [c.set("work") for c in clusters]
+    sets[0].update(range(60))
+    for c, s in zip(clusters, sets, strict=True):
+        assert c.wait_for(lambda s=s: len(s) == 60, timeout=10)
+    taken: list[Any] = []
+    guard = threading.Lock()
+
+    def worker(s: clusterio.Set) -> None:
+        while True:
+            try:
+                v = s.pop()
+            except KeyError:
+                return
+            with guard:
+                taken.append(v)
+
+    run([threading.Thread(target=worker, args=(s,)) for s in sets for _ in range(2)])
+    assert sorted(taken) == list(range(60))
+
+
+# Queue
+
+
+@pytest.mark.parametrize("maxsize", [0, 1, 3])
+@pytest.mark.parametrize("seed", range(5))
+def test_queue_behaves_like_queue(cluster: Cluster, maxsize: int, seed: int) -> None:
+    rng = random.Random(seed)
+    shared, model = cluster.queue("q", maxsize), queue.Queue(maxsize)
+    for i in range(120):
+        op = rng.randrange(4)
+        if op == 0:
+            assert outcome(shared.put_nowait, i) == outcome(model.put_nowait, i)
+        elif op == 1:
+            assert outcome(shared.get_nowait) == outcome(model.get_nowait)
+        elif op == 2:
+            assert outcome(shared.put, i, True, 0.01) == outcome(model.put, i, True, 0.01)
+        else:
+            assert outcome(shared.get, True, 0.01) == outcome(model.get, True, 0.01)
+        assert (shared.qsize(), shared.empty(), shared.full()) == (model.qsize(), model.empty(), model.full())
+
+
+def test_queue_get_blocks_until_a_put(cluster: Cluster) -> None:
+    q = cluster.queue("q")
+    got: list[Any] = []
+    t = threading.Thread(target=lambda: got.append(q.get(timeout=10)))
+    t.start()
+    time.sleep(0.1)
+    assert not got
+    q.put({"job": 1})
+    t.join(10)
+    assert got == [{"job": 1}]
+
+
+def test_queue_with_a_mismatched_maxsize_is_refused(cluster: Cluster) -> None:
+    cluster.queue("q", 2).put(1)
+    with pytest.raises(ValueError):
+        cluster.queue("q", 3).put(2)
+
+
+def test_queue_names_are_separate_from_lists(cluster: Cluster) -> None:
+    cluster.queue("jobs").put(1)
+    assert list(cluster.list("jobs")) == []
+
+
+def test_queue_hands_each_item_to_exactly_one_consumer_across_nodes(nodes: Nodes) -> None:
+    queues = [n.queue("jobs", maxsize=5) for n in nodes.nodes.values()]
+    got: list[int] = []
+    guard = threading.Lock()
+
+    def producer(q: clusterio.Queue, start: int) -> None:
+        for i in range(start, start + 40):
+            q.put(i, timeout=20)
+
+    def consumer(q: clusterio.Queue) -> None:
+        while True:
+            try:
+                item = q.get(timeout=2)
+            except queue.Empty:
+                return
+            with guard:
+                got.append(item)
+
+    run(
+        [threading.Thread(target=producer, args=(q, 100 * i)) for i, q in enumerate(queues)]
+        + [threading.Thread(target=consumer, args=(q,)) for q in queues]
+    )
+    assert sorted(got) == sorted(i for k in range(3) for i in range(100 * k, 100 * k + 40))
+
+
+# Event
+
+
+def test_event_behaves_like_event(cluster: Cluster) -> None:
+    shared, model = cluster.event("e"), threading.Event()
+    for op in ["is_set", "set", "is_set", "set", "clear", "is_set", "clear", "is_set"]:
+        assert outcome(getattr(shared, op)) == outcome(getattr(model, op))
+    assert shared.wait(0.05) is model.wait(0.05) is False
+    shared.set()
+    model.set()
+    assert shared.wait(0.05) is model.wait(0.05) is True
+    with pytest.raises(ValueError):
+        shared.wait(-1)
+
+
+def test_event_wakes_waiters_on_every_node(nodes: Nodes) -> None:
+    events = [n.event("ready") for n in nodes.nodes.values()]
+    woke: list[bool] = []
+    threads = [threading.Thread(target=lambda e=e: woke.append(e.wait(timeout=10))) for e in events]
+    for t in threads:
+        t.start()
+    time.sleep(0.2)
+    assert not woke
+    events[-1].set()
+    for t in threads:
+        t.join(15)
+    assert woke == [True, True, True]
+
+
+# Semaphore and Lock
+
+
+def test_semaphore_behaves_like_bounded_semaphore(cluster: Cluster) -> None:
+    shared, model = cluster.semaphore("s", 2), threading.BoundedSemaphore(2)
+    for op, args in [
+        ("acquire", (False,)),
+        ("acquire", (False,)),
+        ("acquire", (False,)),
+        ("release", ()),
+        ("acquire", (True, 0.05)),
+        ("acquire", (True, 0.05)),
+        ("release", ()),
+        ("release", ()),
+        ("release", ()),
+    ]:
+        assert outcome(getattr(shared, op), *args) == outcome(getattr(model, op), *args), (op, args)
+    with pytest.raises(ValueError):
+        shared.acquire(False, 1)
+    with pytest.raises(ValueError):
+        cluster.semaphore("s", 0)
+
+
+def test_semaphore_with_a_mismatched_value_is_refused(cluster: Cluster) -> None:
+    with cluster.semaphore("api", 3):
+        with pytest.raises(ValueError):
+            cluster.semaphore("api", 4).acquire()
+
+
+def test_lock_behaves_like_lock(cluster: Cluster) -> None:
+    shared, model = cluster.lock("l"), threading.Lock()
+    for op, args in [
+        ("locked", ()),
+        ("release", ()),
+        ("acquire", ()),
+        ("locked", ()),
+        ("acquire", (False,)),
+        ("acquire", (True, 0.05)),
+        ("release", ()),
+        ("locked", ()),
+    ]:
+        assert outcome(getattr(shared, op), *args) == outcome(getattr(model, op), *args), (op, args)
+    with pytest.raises(ValueError):
+        shared.acquire(False, 1)
+
+
+def test_a_lock_and_a_semaphore_of_one_name_are_separate(cluster: Cluster) -> None:
+    with cluster.lock("x"), cluster.semaphore("x", 3):
+        pass
+
+
+def test_semaphore_bounds_holders_across_nodes(nodes: Nodes) -> None:
+    holding = 0
+    most = 0
+    guard = threading.Lock()
+
+    def worker(c: Cluster) -> None:
+        nonlocal holding, most
+        sem = c.semaphore("api", 2, ttl=5)
+        for _ in range(4):
+            with sem:
+                with guard:
+                    holding += 1
+                    most = max(most, holding)
+                time.sleep(0.02)
+                with guard:
+                    holding -= 1
+
+    run([threading.Thread(target=worker, args=(c,)) for c in nodes.nodes.values() for _ in range(2)], timeout=60)
+    assert most == 2
+
+
+def test_a_held_permit_outlives_its_ttl_while_renewed(cluster: Cluster) -> None:
+    sem = cluster.semaphore("s", 1, ttl=0.3)
+    assert sem.acquire()
+    time.sleep(1.0)
+    assert not cluster.semaphore("s", 1, ttl=0.3).acquire(blocking=False)
+    sem.release()
+
+
+def test_reacquiring_right_after_release_is_still_renewed(cluster: Cluster) -> None:
+    lock = cluster.lock("l", ttl=0.3)
+    for _ in range(3):
+        lock.acquire()
+        lock.release()
+    lock.acquire()
+    time.sleep(1.0)
+    assert not cluster.lock("l", ttl=0.3).acquire(blocking=False)
+    lock.release()
+
+
+# Barrier
+
+
+def test_barrier_releases_all_parties_together_across_nodes(nodes: Nodes) -> None:
+    clusters = list(nodes.nodes.values())
+    indices: list[int] = []
+    after: list[float] = []
+    arrivals: list[float] = []
+    guard = threading.Lock()
+
+    def party(c: Cluster, delay: float) -> None:
+        time.sleep(delay)
+        with guard:
+            arrivals.append(time.monotonic())
+        i = c.barrier("start", 6).wait(timeout=20)
+        with guard:
+            indices.append(i)
+            after.append(time.monotonic())
+
+    run([threading.Thread(target=party, args=(clusters[k % 3], k * 0.05)) for k in range(6)])
+    assert sorted(indices) == list(range(6))
+    assert min(after) >= max(arrivals)
+
+
+def test_barrier_can_be_used_again(cluster: Cluster) -> None:
+    b = cluster.barrier("b", 2)
+    for _ in range(3):
+        results: list[int] = []
+        run([threading.Thread(target=lambda r=results: r.append(b.wait(5))) for _ in range(2)])
+        assert sorted(results) == [0, 1]
+    assert b.n_waiting == 0 and not b.broken
+
+
+def test_barrier_breaks_on_timeout_as_threading_barrier(cluster: Cluster) -> None:
+    shared, model = cluster.barrier("b", 2), threading.Barrier(2)
+    for b in (shared, model):
+        with pytest.raises(BrokenBarrierError):
+            b.wait(0.05)
+        assert b.broken
+        with pytest.raises(BrokenBarrierError):
+            b.wait(0.05)
+        b.reset()
+        assert not b.broken and b.n_waiting == 0
+
+
+def test_barrier_abort_and_reset_break_waiters(cluster: Cluster) -> None:
+    for how in ("abort", "reset"):
+        b = cluster.barrier(how, 3)
+        errors: list[type] = []
+
+        def waiter(b: clusterio.Barrier = b, errors: list[type] = errors) -> None:
+            try:
+                b.wait(10)
+            except BrokenBarrierError as e:
+                errors.append(type(e))
+
+        threads = [threading.Thread(target=waiter) for _ in range(2)]
+        for t in threads:
+            t.start()
+        assert cluster.wait_for(lambda b=b: b.n_waiting == 2, timeout=5)
+        getattr(b, how)()
+        for t in threads:
+            t.join(10)
+        assert errors == [BrokenBarrierError, BrokenBarrierError], how
+
+
+def test_barrier_with_a_mismatched_parties_is_refused(cluster: Cluster) -> None:
+    b = cluster.barrier("b", 2)
+    t = threading.Thread(target=b.wait, args=(5,))
+    t.start()
+    assert cluster.wait_for(lambda: b.n_waiting == 1, timeout=5)
+    with pytest.raises(ValueError):
+        cluster.barrier("b", 3).wait(0.1)
+    b.wait(5)
+    t.join()
+
+
+# The module's functions use the default cluster.
+
+
+def test_module_functions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLUSTERIO_DATA", str(tmp_path))
+    monkeypatch.setattr(clusterio.cluster, "_default", None)
+    try:
+        q = clusterio.queue("jobs")
+        q.put(1)
+        assert q.get() == 1
+        s = clusterio.set("members")
+        s.add("ada")
+        assert "ada" in s
+        e = clusterio.event("ready")
+        e.set()
+        assert e.wait(1)
+        with clusterio.semaphore("api", 2), clusterio.lock("l"):
+            pass
+        assert clusterio.barrier("solo", 1).wait() == 0
+    finally:
+        clusterio.cluster.default().close()

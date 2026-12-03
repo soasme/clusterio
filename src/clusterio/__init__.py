@@ -17,22 +17,34 @@ from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
 from .cluster import Cluster, Unavailable, default, now
-from .data import Dict, File, List, Lock, Transaction, open_file
+from .coordination import Barrier, BrokenBarrierError, Event, Lock, Queue, Semaphore, Set
+from .data import Dict, File, List, Transaction, open_file
 
 __all__ = [
+    "Barrier",
+    "BrokenBarrierError",
     "Cluster",
     "Dict",
+    "Event",
     "List",
     "Lock",
+    "Queue",
+    "Semaphore",
+    "Set",
     "Transaction",
     "Unavailable",
+    "barrier",
     "dict",
+    "event",
     "list",
     "listdir",
     "lock",
     "now",
     "open",
+    "queue",
     "remove",
+    "semaphore",
+    "set",
     "transaction",
     "wait_for",
 ]
@@ -74,6 +86,31 @@ def transaction(fn: Callable[P, R]) -> Transaction[P, R]:
 def lock(name: str, ttl: float = 10.0) -> Lock:
     """The lock called ``name``, held for ``ttl`` seconds unless renewed. See ``Lock``."""
     return Lock(default, name, ttl)
+
+
+def semaphore(name: str, value: int = 1, ttl: float = 10.0) -> Semaphore:
+    """The semaphore called ``name``, of ``value`` permits, each a lease of ``ttl`` seconds. See ``Semaphore``."""
+    return Semaphore(default, name, value, ttl)
+
+
+def event(name: str) -> Event:
+    """The event called ``name``, as ``threading.Event``."""
+    return Event(default, name)
+
+
+def barrier(name: str, parties: int, timeout: float | None = None) -> Barrier:
+    """The barrier called ``name``, for ``parties`` parties, as ``threading.Barrier``."""
+    return Barrier(default, name, parties, timeout)
+
+
+def queue(name: str, maxsize: int = 0) -> Queue:
+    """The queue called ``name``, as ``queue.Queue``: each item goes to one ``get``."""
+    return Queue(default, name, maxsize)
+
+
+def set(name: str) -> Set:
+    """The set called ``name``, shared by the cluster."""
+    return Set(default, name)
 
 
 def wait_for(predicate: Callable[[], object], timeout: float | None = None) -> bool:

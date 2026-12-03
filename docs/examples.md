@@ -22,15 +22,15 @@ hi
 
 ## A work queue
 
-Producers append jobs to a shared list; workers on any node take each job
-once, because `take` is a transaction.
+Producers put jobs on a shared queue; workers on any node get each job
+once.
 
 ```sh
-$ clusterio run examples/queue.py:produce
-$ clusterio run examples/queue.py:work
+$ clusterio run examples/work_queue.py:produce
+$ clusterio run examples/work_queue.py:work
 ```
 
-<!-- include: examples/queue.py -->
+<!-- include: examples/work_queue.py -->
 
 ## A cron scheduler
 

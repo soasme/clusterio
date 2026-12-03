@@ -122,18 +122,50 @@ term, vote for a stale log, commit an entry of an earlier term, follow the
 leader's commit index past what matched, commit without a majority, take
 half for a majority, append without the log check, keep a conflicting
 entry, forget a vote given, truncate a log's terms but not its values,
-follow a leader of an older term. `make mutants` fails unless the
-simulation or Tanny catches every one.
+follow a leader of an older term, back up one entry at a time after a
+rejection. `make mutants` fails unless the simulation or Tanny catches
+every one. The fault tests of the next section, alone, catch nine of the
+twelve; the three they miss need exact interleavings that the simulation
+and the model checker find.
 
-## 5. The API is tested against Python
+## 5. Real clusters under faults, checked as Jepsen checks databases
 
-`Dict` and `List` run long random sequences of operations next to a `dict`
-and a `list` and must agree after each one. Real clusters over TCP are
-tested for replication, failover, restarts, locks, work queues and
-`clusterio run` with several processes. Every Python example in the README
+[`tests/test_faults.py`](../tests/test_faults.py) runs three nodes over
+TCP while client threads on every node read, write and compare-and-set
+keys, and a nemesis partitions the network, isolates and crashes nodes, and
+drops, delays and repeats messages. Each operation's invocation,
+completion and result go into a history:
+
+- the history of each key must be linearizable, which
+  [`tests/linearizable.py`](../tests/linearizable.py) decides by the search
+  of Wing and Gong, counting an operation that timed out as one that may or
+  may not have taken effect; the checker itself is tested against brute
+  force on random histories;
+- every acknowledged append must be in the final list, and none twice;
+- after healing, every node must commit again and reach the same state.
+
+This found a bug that no safety check could: a follower far behind took
+one round trip per entry to catch up, as the paper's basic rule has it.
+Followers now say where their log may match, as §5.3 suggests, and a
+regression test counts the round trips.
+
+[`tests/test_wire.py`](../tests/test_wire.py) feeds a node random and
+malformed messages: each is either refused, leaving the node unchanged, or
+accepted, keeping every clause of `raft.Node`. Garbage on a real node's
+port, and nodes configured with other peers, are refused.
+
+## 6. The API is tested against Python
+
+`Dict`, `List`, `Set` and `Queue` run long random sequences of operations
+next to a `dict`, `list`, `set` and `queue.Queue` and must agree after each
+one, exceptions included; `Lock`, `Semaphore`, `Event` and `Barrier` are
+checked against their `threading` namesakes the same way. Real clusters
+over TCP are tested for replication, failover, restarts, every
+coordination type across nodes, and `clusterio run` with several
+processes. Every Python example in the README
 and in these docs runs in the tests.
 
-## 6. Types and lint
+## 7. Types and lint
 
 `ty` checks the types of the library, and `ruff` its style.
 
@@ -148,11 +180,13 @@ make spec-deep  # larger models: before a release
 ## What is not checked yet
 
 - Liveness: that a cluster with a stable majority elects a leader and
-  commits. The simulation's heal step tests it; the model checker does not.
+  commits. The simulation's heal step and the fault tests' convergence
+  test it; the model checker does not.
 - That a cluster of `Node`s refines `RaftSpec`: the two share their
   decisions, and the simulation checks the five properties on running
   nodes, but the model checker does not yet run the node's bodies across a
   cluster.
-- The state machine above the log: transactions, locks and leases.
+- The state machine above the log is tested, not model-checked:
+  transactions, and the coordination types and their leases.
 - Larger models, and checking recorded traces of the node against the
   specification.

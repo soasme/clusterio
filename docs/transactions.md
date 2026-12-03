@@ -95,7 +95,7 @@ clusterio.list("jobs").append({"id": 1})
 print(take(), take())                    # {'id': 1} None
 ```
 
-A lease, which is what [`clusterio.lock`](locks.md) is built from:
+A lease, which is what [`clusterio.lock`](coordination.md#locks-and-semaphores) is built from:
 
 ```python
 import clusterio

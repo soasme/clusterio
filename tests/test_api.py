@@ -212,7 +212,7 @@ def test_lock(cluster: Cluster) -> None:
 
 def test_lock_lapses_without_renewal(cluster: Cluster) -> None:
     lock = cluster.lock("job", ttl=0.2)
-    assert lock._acquire(lock.name, "someone else", 0.2)
+    assert lock._take(lock._table, lock.name, 1, "someone else", 0.2)  # held, and never renewed
     assert not lock.acquire(blocking=False)
     assert lock.acquire(timeout=1)
     lock.release()

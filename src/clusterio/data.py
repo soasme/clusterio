@@ -1,4 +1,4 @@
-"""The types user code holds: Dict, List, files, transactions and locks.
+"""The types user code holds: Dict, List, files and transactions.
 
 Each holds a function that gives its Cluster, called only when needed: in a
 transaction, a read or a write goes to the entry being applied instead, so
@@ -11,9 +11,6 @@ import base64
 import builtins
 import functools
 import io
-import secrets
-import threading
-import time
 import types
 from collections.abc import Callable, Iterable, Iterator, MutableMapping, MutableSequence
 from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar, overload
@@ -212,91 +209,3 @@ class Transaction(Generic[P, R]):
         if store.applying() is not None:
             return self.fn(*args, **kwargs)
         return _write(self.cluster, "call", self.name, builtins.list(args), kwargs)  # type: ignore[no-any-return]
-
-
-def _acquire(name: str, owner: str, ttl: float) -> bool:
-    from . import cluster
-
-    locks = Dict(cluster.default, "clusterio.locks")
-    held = locks.get(name)
-    if held is None or held["owner"] == owner or held["expires"] <= cluster.now():
-        locks[name] = {"owner": owner, "expires": cluster.now() + ttl}
-        return True
-    return False
-
-
-def _release(name: str, owner: str) -> bool:
-    from . import cluster
-
-    locks = Dict(cluster.default, "clusterio.locks")
-    held = locks.get(name)
-    if held is not None and held["owner"] == owner:
-        del locks[name]
-        return True
-    return False
-
-
-class Lock:
-    """A lock held by one holder in the cluster at a time, for ``ttl`` seconds unless renewed.
-
-    Used as ``threading.Lock``. While held, a thread renews it every ``ttl / 3``
-    seconds; if the holder cannot reach a majority, the lock lapses after
-    ``ttl`` and another may take it, so ``ttl`` must be longer than any clock
-    difference between nodes.
-    """
-
-    def __init__(self, cluster: Getter, name: str, ttl: float = 10.0):
-        self.name = name
-        self.ttl = ttl
-        self._cluster = cluster
-        self._acquire = Transaction(_acquire, cluster)
-        self._release = Transaction(_release, cluster)
-        self._owner = secrets.token_hex(8)
-        self._stop = threading.Event()
-        self._renewer: threading.Thread | None = None
-
-    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
-        deadline = None if timeout < 0 else time.monotonic() + timeout
-        while not self._acquire(self.name, self._owner, self.ttl):
-            if not blocking or (deadline is not None and time.monotonic() >= deadline):
-                return False
-            # Wait for a release, or for the holder's lease to lapse.
-            held = Dict(self._cluster, "clusterio.locks").get(self.name)
-            lapse = held["expires"] - time.time() if held else 0.0
-            left = None if deadline is None else deadline - time.monotonic()
-            wait = max(0.0, lapse if left is None else min(lapse, left))
-            self._cluster().wait_for(lambda: not self.locked(), timeout=wait)
-        self._stop.clear()
-        self._renewer = threading.Thread(target=self._renew, name=f"clusterio-lock-{self.name}", daemon=True)
-        self._renewer.start()
-        return True
-
-    def release(self) -> None:
-        self._stop.set()
-        if self._renewer:
-            self._renewer.join()
-            self._renewer = None
-        if not self._release(self.name, self._owner):
-            raise RuntimeError(f"release of a lock not held: {self.name!r}")
-
-    def locked(self) -> bool:
-        held = Dict(self._cluster, "clusterio.locks").get(self.name)
-        return held is not None and held["expires"] > time.time()
-
-    def _renew(self) -> None:
-        while not self._stop.wait(self.ttl / 3):
-            try:
-                if not self._acquire(self.name, self._owner, self.ttl):
-                    return
-            except TimeoutError:
-                pass
-
-    def __enter__(self) -> Lock:
-        self.acquire()
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.release()
-
-    def __repr__(self) -> str:
-        return f"clusterio.lock({self.name!r}, ttl={self.ttl})"

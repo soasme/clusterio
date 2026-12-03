@@ -1,0 +1,545 @@
+"""Coordination across a cluster, with the interfaces of ``threading`` and ``queue``.
+
+``Lock``, ``Semaphore``, ``Event``, ``Barrier``, ``Queue`` and ``Set`` behave
+as their namesakes do between threads, between the nodes of a cluster. Each
+change is a transaction, so every node agrees on it; a blocking call waits
+for this node to apply a change that may let it through, with no polling.
+
+Their state lives in dicts and lists whose names start with ``clusterio.``,
+which are reserved.
+"""
+
+from __future__ import annotations
+
+import builtins
+import json
+import queue as queue_module
+import secrets
+import threading
+import time
+from collections.abc import Iterable, Iterator, MutableSet
+from typing import TYPE_CHECKING, Any
+
+from . import store
+from .data import Dict, Getter, List, Transaction
+
+if TYPE_CHECKING:
+    from .cluster import Cluster
+
+
+def _in_transaction() -> Cluster:
+    raise RuntimeError("only a transaction reads this state")
+
+
+def _state(name: str) -> Dict:
+    """A dict of coordination state, read and written in the transaction being applied."""
+    return Dict(_in_transaction, name)
+
+
+def _now() -> float:
+    current = store.applying()
+    assert current is not None, "only in a transaction"
+    return current[1]
+
+
+def _deadline(timeout: float | None) -> float | None:
+    if timeout is not None and timeout < 0:
+        raise ValueError("timeout must be a non-negative number")
+    return None if timeout is None else time.monotonic() + timeout
+
+
+def _left(deadline: float | None) -> float | None:
+    return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+
+# Leases: a semaphore's permits, and a lock's.
+
+
+def _acquire(table: str, name: str, value: int, permit: str, ttl: float) -> bool:
+    sems = _state(table)
+    held: builtins.dict[str, Any] = sems.get(name) or {"value": value, "holders": {}}
+    if held["value"] != value:
+        raise ValueError(f"{name!r} is a semaphore of value {held['value']}, not {value}")
+    now = _now()
+    holders = {p: until for p, until in held["holders"].items() if until > now}
+    granted = permit in holders or len(holders) < value
+    if granted:
+        holders[permit] = now + ttl
+    sems[name] = {"value": value, "holders": holders}
+    return granted
+
+
+def _renew(table: str, name: str, permits: builtins.list[str], ttl: float) -> builtins.list[str]:
+    """Extend the leases of ``permits`` still held; return those."""
+    sems = _state(table)
+    held = sems.get(name)
+    if held is None:
+        return []
+    now = _now()
+    kept = [p for p in permits if held["holders"].get(p, 0) > now]
+    for p in kept:
+        held["holders"][p] = now + ttl
+    sems[name] = held
+    return kept
+
+
+def _release(table: str, name: str, permit: str) -> bool:
+    sems = _state(table)
+    held = sems.get(name)
+    if held is None or permit not in held["holders"]:
+        return False
+    del held["holders"][permit]
+    sems[name] = held
+    return True
+
+
+class _Leases:
+    """Permits of a name, each a lease renewed while this object holds it: what Semaphore and Lock share."""
+
+    _table = ""
+
+    def __init__(self, cluster: Getter, name: str, value: int, ttl: float):
+        if value < 1:
+            raise ValueError("semaphore value must be at least 1")
+        if ttl <= 0:
+            raise ValueError("ttl must be positive")
+        self.name = name
+        self.value = value
+        self.ttl = ttl
+        self._cluster = cluster
+        self._take = Transaction(_acquire, cluster)
+        self._keep = Transaction(_renew, cluster)
+        self._give = Transaction(_release, cluster)
+        self._permits: builtins.list[str] = []
+        self._guard = threading.Lock()
+        self._renewer: threading.Thread | None = None
+
+    def _acquire(self, blocking: bool, timeout: float | None) -> bool:
+        deadline = _deadline(timeout)
+        permit = secrets.token_hex(8)
+        while not self._take(self._table, self.name, self.value, permit, self.ttl):
+            if not blocking or (deadline is not None and time.monotonic() >= deadline):
+                return False
+            # Wait until a permit is given back or a lease lapses, as this node sees it, then try again.
+            lapse = self._next_lapse()
+            left = _left(deadline)
+            self._cluster().wait_for(lambda: self._free() > 0, timeout=lapse if left is None else min(lapse, left))
+        with self._guard:
+            self._permits.append(permit)
+            if self._renewer is None:
+                self._renewer = threading.Thread(target=self._renew, name=f"clusterio-{self.name}", daemon=True)
+                self._renewer.start()
+        return True
+
+    def _release(self) -> bool:
+        """Give back a permit; False if this object holds none, or it had lapsed."""
+        with self._guard:
+            if not self._permits:
+                return False
+            permit = self._permits.pop()
+        return bool(self._give(self._table, self.name, permit))
+
+    def _free(self) -> int:
+        held = Dict(self._cluster, self._table).get(self.name)
+        if held is None:
+            return self.value
+        now = time.time()
+        return held["value"] - sum(until > now for until in held["holders"].values())
+
+    def _next_lapse(self) -> float:
+        held = Dict(self._cluster, self._table).get(self.name)
+        if not held or not held["holders"]:
+            return 0.0
+        return max(0.0, min(held["holders"].values()) - time.time())
+
+    def _renew(self) -> None:
+        """Renew the permits held every ``ttl / 3``; stop once none are, deciding under the guard acquire takes."""
+        while True:
+            time.sleep(self.ttl / 3)
+            with self._guard:
+                permits = builtins.list(self._permits)
+                if not permits:
+                    self._renewer = None
+                    return
+            try:
+                kept = self._keep(self._table, self.name, permits, self.ttl)
+            except Exception:  # unavailable for now: the leases may yet be renewed in time
+                continue
+            with self._guard:
+                self._permits = [p for p in self._permits if p in kept or p not in permits]
+
+
+class Semaphore(_Leases):
+    """A semaphore of ``value`` permits shared by the cluster, as ``threading.BoundedSemaphore``.
+
+    A permit is a lease of ``ttl`` seconds. While this object holds permits,
+    a thread renews them every ``ttl / 3``; a holder that dies or loses the
+    majority loses them after ``ttl``, and another may take them. So ``ttl``
+    must be well above any difference between the nodes' clocks. Every user
+    of a name must give the same ``value``: a ``ValueError`` says otherwise.
+    """
+
+    _table = "clusterio.semaphores"
+
+    def __init__(self, cluster: Getter, name: str, value: int = 1, ttl: float = 10.0):
+        super().__init__(cluster, name, value, ttl)
+
+    def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
+        """Take a permit; False if none came within ``timeout`` seconds, or at once when not ``blocking``."""
+        if not blocking and timeout is not None:
+            raise ValueError("can't specify timeout for non-blocking acquire")
+        return self._acquire(blocking, timeout)
+
+    def release(self, n: int = 1) -> None:
+        """Give back ``n`` permits this object holds; ``ValueError`` if it holds fewer, or one had lapsed."""
+        if n < 1:
+            raise ValueError("n must be one or more")
+        for _ in range(n):
+            if not self._release():
+                raise ValueError(f"Semaphore {self.name!r} released too many times, or its lease lapsed")
+
+    def __enter__(self) -> Semaphore:
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+    def __repr__(self) -> str:
+        return f"clusterio.semaphore({self.name!r}, {self.value}, ttl={self.ttl})"
+
+
+class Lock(_Leases):
+    """A lock held by one holder in the cluster at a time, as ``threading.Lock``: a lease of ``ttl`` seconds.
+
+    While held, a thread renews it every ``ttl / 3``; a holder that dies or
+    loses the majority loses it after ``ttl``, and another may take it.
+    """
+
+    _table = "clusterio.mutexes"
+
+    def __init__(self, cluster: Getter, name: str, ttl: float = 10.0):
+        super().__init__(cluster, name, 1, ttl)
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if not blocking and timeout != -1:
+            raise ValueError("can't specify a timeout for a non-blocking call")
+        if timeout < 0 and timeout != -1:
+            raise ValueError("timeout value must be a non-negative number")
+        return self._acquire(blocking, None if timeout == -1 else timeout)
+
+    def release(self) -> None:
+        if not self._release():
+            raise RuntimeError(f"release unlocked lock {self.name!r}, or its lease lapsed")
+
+    def locked(self) -> bool:
+        """Whether a holder holds the lock, as this node sees it."""
+        return self._free() == 0
+
+    def __enter__(self) -> Lock:
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+    def __repr__(self) -> str:
+        return f"clusterio.lock({self.name!r}, ttl={self.ttl})"
+
+
+# Events.
+
+
+class Event:
+    """A flag shared by the cluster, as ``threading.Event``."""
+
+    _table = "clusterio.events"
+
+    def __init__(self, cluster: Getter, name: str):
+        self._cluster = cluster
+        self.name = name
+
+    def is_set(self) -> bool:
+        return Dict(self._cluster, self._table).get(self.name, False) is True
+
+    def set(self) -> None:
+        Dict(self._cluster, self._table)[self.name] = True
+
+    def clear(self) -> None:
+        Dict(self._cluster, self._table).pop(self.name, None)
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Block until the flag is set, as this node sees it; return the flag."""
+        _deadline(timeout)
+        return self._cluster().wait_for(self.is_set, timeout)
+
+    def __repr__(self) -> str:
+        return f"clusterio.event({self.name!r})"
+
+
+# Barriers.
+
+BrokenBarrierError = threading.BrokenBarrierError
+_HISTORY = 64  # how many reset generations a barrier remembers, for waiters that wake late
+
+
+def _barrier(parties: int) -> builtins.dict[str, Any]:
+    return {"parties": parties, "generation": 0, "arrived": 0, "broken": False, "reset": []}
+
+
+def _arrive(name: str, parties: int) -> builtins.list[int]:
+    """Join the current generation: its number and this arrival's index, or [-1, -1] if the barrier is broken."""
+    barriers = _state("clusterio.barriers")
+    b = barriers.get(name) or _barrier(parties)
+    if b["parties"] != parties:
+        raise ValueError(f"{name!r} is a barrier of {b['parties']} parties, not {parties}")
+    if b["broken"]:
+        return [-1, -1]
+    generation, index = b["generation"], b["arrived"]
+    b["arrived"] += 1
+    if b["arrived"] == parties:
+        b["generation"] += 1
+        b["arrived"] = 0
+    barriers[name] = b
+    return [generation, index]
+
+
+def _break(name: str, generation: int) -> None:
+    """Break the barrier, if its generation is still ``generation``: a waiter gave up."""
+    barriers = _state("clusterio.barriers")
+    b = barriers.get(name)
+    if b is not None and b["generation"] == generation:
+        b["broken"] = True
+        barriers[name] = b
+
+
+def _reset(name: str, parties: int) -> None:
+    barriers = _state("clusterio.barriers")
+    b = barriers.get(name) or _barrier(parties)
+    if b["arrived"] or b["broken"]:
+        b["reset"] = [*b["reset"], b["generation"]][-_HISTORY:]
+        b["generation"] += 1
+    b["arrived"] = 0
+    b["broken"] = False
+    barriers[name] = b
+
+
+class Barrier:
+    """A barrier for ``parties`` parties anywhere in the cluster, as ``threading.Barrier``.
+
+    A party that dies while others wait leaves them waiting until their
+    timeout, as a thread would; then the barrier breaks.
+    """
+
+    def __init__(self, cluster: Getter, name: str, parties: int, timeout: float | None = None):
+        if parties < 1:
+            raise ValueError("parties must be at least 1")
+        self._cluster = cluster
+        self.name = name
+        self.parties = parties
+        self.timeout = timeout
+        self._arrive = Transaction(_arrive, cluster)
+        self._break = Transaction(_break, cluster)
+        self._reset = Transaction(_reset, cluster)
+
+    def wait(self, timeout: float | None = None) -> int:
+        """Wait until all parties have called ``wait``; return this party's index, 0 to parties - 1."""
+        timeout = self.timeout if timeout is None else timeout
+        deadline = _deadline(timeout)
+        generation, index = self._arrive(self.name, self.parties)
+        if generation < 0:
+            raise BrokenBarrierError
+        if index == self.parties - 1:
+            return index
+
+        def released() -> bool:
+            b = self._now()
+            return b["generation"] != generation or b["broken"]
+
+        if not self._cluster().wait_for(released, _left(deadline)):
+            self._break(self.name, generation)
+            raise BrokenBarrierError
+        b = self._now()
+        if (b["generation"] == generation and b["broken"]) or generation in b["reset"]:
+            raise BrokenBarrierError
+        return index
+
+    def reset(self) -> None:
+        """Return the barrier to its first state; parties waiting get ``BrokenBarrierError``."""
+        self._reset(self.name, self.parties)
+
+    def abort(self) -> None:
+        """Break the barrier: parties waiting, and parties that wait until a reset, get ``BrokenBarrierError``."""
+        self._break(self.name, self._now()["generation"])
+
+    @property
+    def n_waiting(self) -> int:
+        b = self._now()
+        return 0 if b["broken"] else b["arrived"]
+
+    @property
+    def broken(self) -> bool:
+        return bool(self._now()["broken"])
+
+    def _now(self) -> builtins.dict[str, Any]:
+        return Dict(self._cluster, "clusterio.barriers").get(self.name) or _barrier(self.parties)
+
+    def __repr__(self) -> str:
+        return f"clusterio.barrier({self.name!r}, {self.parties})"
+
+
+# Queues.
+
+
+def _put(name: str, maxsize: int, items: builtins.list[Any]) -> bool:
+    sizes = _state("clusterio.queues")
+    if sizes.setdefault(name, maxsize) != maxsize:
+        raise ValueError(f"{name!r} is a queue of maxsize {sizes[name]}, not {maxsize}")
+    q = List(_in_transaction, f"clusterio.queue:{name}")
+    if maxsize > 0 and len(q) + len(items) > maxsize:
+        return False
+    q.extend(items)
+    return True
+
+
+def _get(name: str) -> builtins.list[Any]:
+    """[True, the first item] or [False, None] if the queue is empty."""
+    q = List(_in_transaction, f"clusterio.queue:{name}")
+    return [True, q.pop(0)] if len(q) else [False, None]
+
+
+class Queue:
+    """A FIFO queue of JSON values shared by the cluster, as ``queue.Queue``.
+
+    Each item goes to exactly one ``get``, on whichever node. ``maxsize``
+    bounds it when positive; every user of a name must give the same one.
+    Raises ``queue.Empty`` and ``queue.Full``, as ``queue.Queue`` does.
+    """
+
+    def __init__(self, cluster: Getter, name: str, maxsize: int = 0):
+        self._cluster = cluster
+        self.name = name
+        self.maxsize = maxsize
+        self._items = List(cluster, f"clusterio.queue:{name}")
+        self._put = Transaction(_put, cluster)
+        self._get = Transaction(_get, cluster)
+
+    def put(self, item: Any, block: bool = True, timeout: float | None = None) -> None:
+        deadline = _deadline(timeout)
+        while not self._put(self.name, self.maxsize, [item]):
+            expired = deadline is not None and time.monotonic() >= deadline
+            if not block or expired or not self._cluster().wait_for(lambda: not self.full(), _left(deadline)):
+                raise queue_module.Full
+
+    def get(self, block: bool = True, timeout: float | None = None) -> Any:
+        deadline = _deadline(timeout)
+        while True:
+            found, item = self._get(self.name)
+            if found:
+                return item
+            expired = deadline is not None and time.monotonic() >= deadline
+            if not block or expired or not self._cluster().wait_for(lambda: not self.empty(), _left(deadline)):
+                raise queue_module.Empty
+
+    def put_nowait(self, item: Any) -> None:
+        self.put(item, block=False)
+
+    def get_nowait(self) -> Any:
+        return self.get(block=False)
+
+    def qsize(self) -> int:
+        return len(self._items)
+
+    def empty(self) -> bool:
+        return self.qsize() == 0
+
+    def full(self) -> bool:
+        return 0 < self.maxsize <= self.qsize()
+
+    def __repr__(self) -> str:
+        return f"clusterio.queue({self.name!r}, maxsize={self.maxsize})"
+
+
+# Sets.
+
+
+def _element_key(value: Any) -> str:
+    """Equal elements, as Python counts them (1 == 1.0 == True), have one key; at the top level, not inside lists."""
+    if isinstance(value, bool):
+        value = int(value)
+    elif isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _set_pop(name: str) -> builtins.list[Any]:
+    """[True, an element, removed] or [False, None] if the set is empty."""
+    elements = Dict(_in_transaction, name)
+    for key in elements:
+        return [True, elements.pop(key)]
+    return [False, None]
+
+
+class Set(MutableSet[Any]):
+    """A set of JSON values shared by the cluster, as ``set``.
+
+    Elements are equal as Python counts them: 1, 1.0 and True are one
+    element. ``add``, ``discard``, ``remove``, ``pop`` and ``clear`` are each
+    atomic. Operators such as ``|`` and ``&`` give a builtin ``set``.
+    """
+
+    def __init__(self, cluster: Getter, name: str):
+        self._cluster = cluster
+        self.name = name
+        self._elements = Dict(cluster, f"clusterio.set:{name}")
+        self._pop = Transaction(_set_pop, cluster)
+
+    def __contains__(self, value: object) -> bool:
+        try:
+            return _element_key(value) in self._elements
+        except TypeError:
+            return False
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(builtins.list(self._elements.values()))
+
+    def __len__(self) -> int:
+        return len(self._elements)
+
+    def add(self, value: Any) -> None:
+        self._elements[_element_key(value)] = value
+
+    def discard(self, value: Any) -> None:
+        self._elements.pop(_element_key(value), None)
+
+    def remove(self, value: Any) -> None:
+        try:
+            self._elements.pop(_element_key(value))
+        except KeyError:
+            raise KeyError(value) from None
+
+    def pop(self) -> Any:
+        found, value = self._pop(f"clusterio.set:{self.name}")
+        if not found:
+            raise KeyError("pop from an empty set")
+        return value
+
+    def clear(self) -> None:
+        self._elements.clear()
+
+    def update(self, *others: Iterable[Any]) -> None:
+        self._elements.update({_element_key(v): v for other in others for v in other})
+
+    @classmethod
+    def _from_iterable(cls, it: Iterable[Any]) -> builtins.set[Any]:
+        return builtins.set(it)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (Set, builtins.set, frozenset)):
+            return {_element_key(v) for v in self} == {_element_key(v) for v in other}
+        return NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f"clusterio.set({self.name!r})"

@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
 
 from . import store
-from .data import Dict, File, List, Lock, Transaction, open_file
+from .coordination import Barrier, Event, Lock, Queue, Semaphore, Set
+from .data import Dict, File, List, Transaction, open_file
 from .net import Transport
 from .replica import Replica
 from .store import Store, dumps
@@ -107,6 +108,21 @@ class Cluster:
 
     def lock(self, name: str, ttl: float = 10.0) -> Lock:
         return Lock(self._self, name, ttl)
+
+    def semaphore(self, name: str, value: int = 1, ttl: float = 10.0) -> Semaphore:
+        return Semaphore(self._self, name, value, ttl)
+
+    def event(self, name: str) -> Event:
+        return Event(self._self, name)
+
+    def barrier(self, name: str, parties: int, timeout: float | None = None) -> Barrier:
+        return Barrier(self._self, name, parties, timeout)
+
+    def queue(self, name: str, maxsize: int = 0) -> Queue:
+        return Queue(self._self, name, maxsize)
+
+    def set(self, name: str) -> Set:
+        return Set(self._self, name)
 
     def now(self) -> float:
         return now()
