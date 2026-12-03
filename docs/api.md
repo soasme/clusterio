@@ -77,7 +77,9 @@ The event called `name`: an `Event`, as `threading.Event`.
 ### clusterio.barrier(name, parties, timeout=None)
 
 The barrier called `name`: a `Barrier` for `parties` parties, as
-`threading.Barrier`. Raises `clusterio.BrokenBarrierError`.
+`threading.Barrier`. Raises `clusterio.BrokenBarrierError`. Unlike
+`threading.Barrier`, which takes `0` parties and then never releases its
+waiters, `parties` below 1 raises `ValueError`.
 
 ### clusterio.queue(name, maxsize=0)
 

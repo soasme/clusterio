@@ -78,6 +78,20 @@ def test_a_lease_renewed_in_time_is_kept_and_one_that_lapsed_is_not_brought_back
     assert lease(s, 8, 131.0, "_renew", table, "no such name", ["a"], 10.0) == []
 
 
+def test_an_acquire_retried_for_a_permit_it_holds_takes_no_second_permit() -> None:
+    """A retry sent under a new request id, as after a lost answer, finds its permit held: same token, no other."""
+    from clusterio import coordination
+
+    store.TRANSACTIONS.setdefault("clusterio.coordination:_acquire", coordination._acquire)
+    s = Store(":memory:")
+    table, name = "clusterio.semaphores", "s"
+    assert lease(s, 1, 100.0, "_acquire", table, name, 2, "a", 10.0) == 1
+    assert lease(s, 2, 101.0, "_acquire", table, name, 2, "a", 10.0) == 1  # the retry: a's token again
+    assert lease(s, 3, 102.0, "_acquire", table, name, 2, "b", 10.0) == 2  # the second permit is still free
+    assert lease(s, 4, 103.0, "_acquire", table, name, 2, "c", 10.0) == 0
+    assert lease(s, 5, 115.0, "_acquire", table, name, 2, "a", 10.0) == 3  # lapsed at 110: taken anew
+
+
 def test_a_transactions_code_is_found_by_importing_its_module(tmp_path: Any, monkeypatch: Any) -> None:
     """As on a node whose process has not imported the module yet: it imports it by name, or stops."""
     import sys

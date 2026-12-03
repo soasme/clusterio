@@ -561,3 +561,30 @@ def test_names_are_str(cluster: Cluster, name: Any) -> None:
             make(name)
     cluster.dict("5")["k"] = 1  # "5" is a name; 5 never aliased it
     assert dict(cluster.dict("5")) == {"k": 1}
+
+
+def test_each_repr_reads_as_the_call_that_makes_it(cluster: Cluster) -> None:
+    for made in [
+        cluster.lock("l", ttl=3),
+        cluster.semaphore("s", 2, ttl=4),
+        cluster.event("e"),
+        cluster.barrier("b", 3),
+        cluster.queue("q", maxsize=5),
+        cluster.set("t"),
+    ]:
+        again = eval(repr(made), {"clusterio": cluster})  # noqa: S307  # our own repr
+        assert type(again) is type(made) and repr(again) == repr(made)
+
+
+def test_argument_edges_are_as_their_builtin_namesakes(cluster: Cluster) -> None:
+    assert outcome(lambda: cluster.semaphore("s", 2).release(0)) == outcome(lambda: threading.Semaphore(2).release(0))
+    with pytest.raises(ValueError):  # threading.Barrier takes 0 parties, then never releases a waiter
+        cluster.barrier("b", 0)
+
+    s, builtin = cluster.set("t"), {1, 2}
+    s.update(builtin)
+    s.intersection_update()
+    builtin.intersection_update()
+    assert set(s) == builtin
+    for other in ([1, 2], (1, 2), {1: None, 2: None}, "12", None):
+        assert (s == other) == (builtin == other) and (s != other) == (builtin != other)
