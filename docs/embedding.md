@@ -28,9 +28,13 @@ Cluster(node=None, peers=None, data=None, timeout=5.0)
 | `data` | Directory for the database; else `CLUSTERIO_DATA`, else `.clusterio/<node>` |
 | `timeout` | Seconds a write waits for a majority before it raises `Unavailable` |
 
-A `Cluster` starts its node in a background thread when it is made. It has
-the module's functions as methods (`dict`, `list`, `open`, `listdir`,
-`remove`, `transaction`, `lock`, `now`), and:
+A `Cluster` starts its node in a background thread when it is made, and
+raises from the constructor if it cannot: `ValueError` if `data` belongs to
+another node or cluster, `RuntimeError` if a running node holds it, and the
+`OSError` or `sqlite3` error if it cannot be opened. It has the module's
+functions as methods (`dict`, `list`, `open`, `listdir`, `remove`,
+`transaction`, `lock`, `semaphore`, `event`, `barrier`, `queue`, `set`,
+`wait_for`, `sync`, `status`, `now`, and `aio`), and:
 
 | | |
 | --- | --- |

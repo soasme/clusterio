@@ -4,6 +4,11 @@ Everything here is importable from `clusterio`. The module functions use the
 default node, configured by the [environment](configuration.md); a
 [`Cluster`](embedding.md) has the same functions as methods.
 
+Every name is a `str` (`TypeError` otherwise), and every value a JSON
+value of at most 100 nested lists and dicts, with no lone surrogate
+([Values](data.md#values)). Timeouts are taken as `threading` and `queue`
+take them: `None` waits for ever, and NaN raises `ValueError`.
+
 ## Data
 
 ### clusterio.dict(name)
@@ -23,17 +28,23 @@ assigned. Each write method is atomic; `sort` takes no `key`. See [Shared data](
 
 Open the shared file at `path`. Modes are `r`, `w` and `a`, each with or
 without `b`; text modes use `encoding`, UTF-8 by default. A file opened for
-writing is written to the cluster as one write when it is closed. Raises
-`FileNotFoundError` for a missing file in mode `r`.
+writing is written to the cluster as one write when it is closed, and is
+closed even if that write raises. A path is names joined by `/`, relative,
+none empty, `.` or `..` (`ValueError`). Raises `FileNotFoundError` for a
+missing file in mode `r`, `IsADirectoryError` for a directory, and
+`NotADirectoryError` for a path under a file.
 
 ### clusterio.listdir(path="")
 
 The names directly under the directory `path`, sorted, as `os.listdir`.
+`""` or `"/"` is the top; a trailing `/` is allowed. Raises
+`FileNotFoundError` for a missing directory and `NotADirectoryError` for a
+file.
 
 ### clusterio.remove(path)
 
 Remove the file at `path`, as `os.remove`. Raises `FileNotFoundError` if
-there is none.
+there is none, and `IsADirectoryError` for a directory.
 
 ## Coordination
 
@@ -41,15 +52,18 @@ there is none.
 
 Make a module-level function run as one entry of the log, atomically, on
 every node, in log order. Returns a `Transaction`, called as the function
-is. Its arguments and result are JSON values. Raises `TypeError` for a
-function that is not defined at a module's top level. See
+is. Its arguments and result are JSON values: a result that is not raises,
+and undoes its writes. Raises `TypeError` for a function that is not a
+plain function at a module's top level (a generator, coroutine, method,
+lambda or `functools.partial`). Whatever it raises is raised to the
+caller, or a `RuntimeError` naming it if the caller cannot make it again. See
 [Transactions](transactions.md).
 
 ### clusterio.lock(name, ttl=10.0)
 
 The lock called `name`: a `Lock`, as `threading.Lock`, held by one holder
 in the cluster at a time. A lease of `ttl` seconds, renewed every `ttl / 3`
-while held. See [Coordination](coordination.md#locks-and-semaphores).
+while held; `ttl` is a positive, finite number. See [Coordination](coordination.md#locks-and-semaphores).
 
 ### clusterio.semaphore(name, value=1, ttl=10.0)
 
