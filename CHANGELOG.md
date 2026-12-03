@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 * Compact the log once 10,000 applied entries accumulate, keeping the last 1,000
 * Send a peer that needs a compacted entry the leader's store, in acknowledged chunks
