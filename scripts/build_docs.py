@@ -54,6 +54,13 @@ PAGES = [
     ),
     (
         "Guide",
+        "scheduling",
+        "scheduling.md",
+        "Scheduling",
+        "Jobs on a schedule, as the schedule library and APScheduler have them, each run once on one node.",
+    ),
+    (
+        "Guide",
         "configuration",
         "configuration.md",
         "Configuration and CLI",

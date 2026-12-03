@@ -27,6 +27,7 @@ from .store import Store, dumps
 
 if TYPE_CHECKING:
     from .aio import API
+    from .schedule import Scheduler
 
 log = logging.getLogger("clusterio")
 
@@ -117,6 +118,9 @@ class Cluster:
         self._thread = threading.Thread(target=self._run, name=f"clusterio-{self.node}", daemon=True)
         self._thread.start()
         self._started.result()
+        from .schedule import _runner
+
+        _runner(self)  # every node runs the jobs the leader gives it
 
     # The API.
 
@@ -234,6 +238,13 @@ class Cluster:
         future: concurrent.futures.Future[builtins.dict[str, Any]] = concurrent.futures.Future()
         self._loop.call_soon_threadsafe(lambda: future.set_result(snapshot()))
         return future.result(self.timeout)
+
+    @property
+    def scheduler(self) -> Scheduler:
+        """The jobs of the cluster, as the schedule library's ``Scheduler``. See ``clusterio.schedule``."""
+        from .schedule import Scheduler
+
+        return Scheduler(self._self)
 
     @property
     def aio(self) -> API:

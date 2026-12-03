@@ -34,7 +34,39 @@ MEMBERS = [
 ]
 
 # name: (file, before, after, tests)
+SCHEDULE = ["tests/test_schedule.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
+    # Jobs on a schedule.
+    "a node claims a run of another's job": (
+        "schedule.py",
+        'if job is None or job["node"] != node or job["next"] != due:',
+        'if job is None or job["next"] != due:',
+        SCHEDULE,
+    ),
+    "a run is claimed twice": (
+        "schedule.py",
+        'if job is None or job["node"] != node or job["next"] != due:',
+        'if job is None or job["node"] != node:',
+        SCHEDULE,
+    ),
+    "the leader leaves a job on a node that stopped": (
+        "schedule.py",
+        'alive = {self.cluster.node} | {p for p, s in status["heard"].items() if s < DEAD_AFTER and p in members}',
+        'alive = {self.cluster.node} | members',
+        SCHEDULE,
+    ),
+    "missed runs run each": (
+        "schedule.py",
+        'if job["coalesce"] or skip:',
+        "if skip:",
+        SCHEDULE,
+    ),
+    "a job that returns CancelJob runs on": (
+        "schedule.py",
+        "if result is CancelJob or isinstance(result, CancelJob):",
+        "if False:",
+        SCHEDULE,
+    ),
     # The state machine.
     "popitem takes the first key": ("store.py", "ORDER BY rowid DESC LIMIT 1", "ORDER BY rowid LIMIT 1", API),
     "pop leaves a gap": (
