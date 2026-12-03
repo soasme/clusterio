@@ -31,7 +31,7 @@ backoff, which is slow to notice and busy when idle.
 Instead, each node keeps one `threading.Condition` and notifies it after
 it applies a batch of entries. A waiter re-checks after each notification:
 
-```python
+```py
 def wait_for(self, predicate, timeout=None):
     """Block until predicate() is true of this node's copy, or timeout."""
 ```
@@ -40,7 +40,7 @@ A waiter wakes as soon as the change reaches its node: one replication
 delay after the write, with no polling. This is also the "watches" item of
 the roadmap, and it is public:
 
-```python
+```py
 clusterio.wait_for(lambda: "ready" in clusterio.dict("state"), timeout=30)
 ```
 
@@ -48,7 +48,7 @@ clusterio.wait_for(lambda: "ready" in clusterio.dict("state"), timeout=30)
 
 ### set
 
-```python
+```py
 members = clusterio.set("members")      # a MutableSet of JSON values
 members.add("host-a"); "host-a" in members; members.discard("host-a")
 ```
@@ -58,7 +58,7 @@ and `1.0` are distinct and `[1, 2]` can be an element (as a frozen copy).
 
 ### queue
 
-```python
+```py
 jobs = clusterio.queue("jobs", maxsize=0)   # as queue.Queue
 jobs.put({"id": 1})                         # blocks while full, if maxsize > 0
 job = jobs.get(timeout=5)                   # blocks while empty; raises queue.Empty
@@ -71,7 +71,7 @@ one getter in the cluster. `task_done` / `join` are left out: across hosts
 
 ### semaphore and lock
 
-```python
+```py
 api = clusterio.semaphore("api", 10, ttl=10)   # as threading.BoundedSemaphore
 with api:
     call_rate_limited_api()
@@ -86,7 +86,7 @@ with the same API it has today.
 
 ### event
 
-```python
+```py
 ready = clusterio.event("ready")        # as threading.Event
 ready.set(); ready.clear(); ready.is_set()
 ready.wait(timeout=30)                  # True once set, False on timeout
@@ -94,7 +94,7 @@ ready.wait(timeout=30)                  # True once set, False on timeout
 
 ### barrier
 
-```python
+```py
 gate = clusterio.barrier("workers", 10)     # as threading.Barrier
 index = gate.wait(timeout=60)               # 0..parties-1; raises BrokenBarrierError on timeout
 gate.parties; gate.n_waiting; gate.abort(); gate.reset()

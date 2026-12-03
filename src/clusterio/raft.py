@@ -166,7 +166,10 @@ def keeps_committed(terms: list[int], commit_index: int, prev_log_index: int, en
     leaders_track_peers=Invariant(
         lambda s: implies(
             s.role == "leader",
-            all(0 <= s.match_index[p] < s.next_index[p] <= len(s.terms) + 1 for p in s.peers),
+            all(
+                0 <= s.match_index[p] < s.next_index[p] <= len(s.terms) + 1 and s.told[p] <= s.commit_index
+                for p in s.peers
+            ),
         )
     ),
     # What holds of every step.
@@ -216,6 +219,7 @@ class Node:
     next_index: State[dict[str, int]] = field(default_factory=dict)
     match_index: State[dict[str, int]] = field(default_factory=dict)
     waiting: State[frozenset[str]] = frozenset()  # peers with an append-entries message unanswered
+    told: State[dict[str, int]] = field(default_factory=dict)  # the commit index last sent to each peer
 
     def timeout(
         self,
@@ -264,6 +268,8 @@ class Node:
         self.commit_index = new_commit_index(agreed, term_of(self.terms, agreed), self.term, self.commit_index)
         ready = [p for p in self.peers if p not in self.waiting]
         self.waiting = self.waiting | frozenset(ready)
+        for p in ready:
+            self.told[p] = self.commit_index
         return [
             append_entries(self.term, self.id, p, self.next_index[p], self.terms, self.values, self.commit_index)
             for p in ready
@@ -272,6 +278,7 @@ class Node:
     def heartbeat(self) -> Annotated[list[Message], Requires(lambda s: s.role == "leader"), Action()]:
         """Send every peer append-entries, answered or not: a leader's heartbeat."""
         self.waiting = frozenset(self.peers)
+        self.told = {p: self.commit_index for p in self.peers}
         return [
             append_entries(self.term, self.id, p, self.next_index[p], self.terms, self.values, self.commit_index)
             for p in self.peers
@@ -326,6 +333,7 @@ class Node:
         self.next_index = {p: len(self.terms) for p in self.peers}
         self.match_index = {p: 0 for p in self.peers}
         self.waiting = frozenset(self.peers)
+        self.told = {p: self.commit_index for p in self.peers}
         return [
             append_entries(self.term, self.id, p, self.next_index[p], self.terms, self.values, self.commit_index)
             for p in self.peers
@@ -430,15 +438,13 @@ class Node:
             self.next_index[source] = match_index + 1
             self.match_index[source] = match_index
             committed = self.commit_index
-            self.commit_index = new_commit_index(
-                agreed_index([len(self.terms)] + [self.match_index[p] for p in self.peers]),
-                term_of(self.terms, agreed_index([len(self.terms)] + [self.match_index[p] for p in self.peers])),
-                self.term,
-                self.commit_index,
-            )
+            agreed = agreed_index([len(self.terms)] + [self.match_index[p] for p in self.peers])
+            self.commit_index = new_commit_index(agreed, term_of(self.terms, agreed), self.term, self.commit_index)
             if self.commit_index > committed:  # tell the followers now, not at the next heartbeat
                 ready = [p for p in self.peers if p not in self.waiting]
                 self.waiting = self.waiting | frozenset(ready)
+                for p in ready:
+                    self.told[p] = self.commit_index
                 return [
                     append_entries(
                         self.term, self.id, p, self.next_index[p], self.terms, self.values, self.commit_index
@@ -447,8 +453,10 @@ class Node:
                 ]
         if not success:
             self.next_index[source] = next_index_after_reject(self.next_index[source], self.match_index[source])
-        if not success or self.next_index[source] <= len(self.terms):
+        # Send again if it rejected, lags, or missed a commit while its answer was on the way.
+        if not success or self.next_index[source] <= len(self.terms) or self.told[source] < self.commit_index:
             self.waiting = self.waiting | {source}
+            self.told[source] = self.commit_index
             return [
                 append_entries(
                     self.term, self.id, source, self.next_index[source], self.terms, self.values, self.commit_index
