@@ -42,12 +42,19 @@ A transaction must compute the same thing on every node, so:
 - **It depends only on its arguments, the shared state and `clusterio.now()`.**
   Not `time.time()`, `random`, environment variables or the local disk; pass
   those in as arguments.
-- **Its arguments and result are JSON values.**
-- **It is a function defined at the top level of a module**, and every node
-  has the same code. A transaction is named by `module:qualname`; a node
+- **Its arguments and result are JSON values.** A result that is not
+  raises `TypeError` or `ValueError` and undoes the transaction's writes.
+- **It is a plain function defined at the top level of a module**, not a
+  generator, coroutine, method, lambda or `functools.partial`, and every
+  node has the same code. A transaction is named by `module:qualname`; a node
   that cannot find one stops applying the log rather than diverge.
 - **It does not wait.** It runs while the log waits for it; keep it short,
-  and do I/O outside it.
+  and do I/O outside it. `wait_for` and `status()` raise `RuntimeError`
+  in a transaction; `sync()` returns at once.
+
+Whatever it raises, even a `BaseException` such as `KeyboardInterrupt`, is
+its outcome: its writes are undone on every node, and the caller gets the
+exception, or a `RuntimeError` naming it if the caller cannot make it again.
 
 ## Traps
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import builtins
 import functools
+import inspect
 import io
 import sys
 import types
@@ -285,6 +286,8 @@ class Transaction(Generic[P, R]):
     def __init__(self, fn: Callable[P, R], cluster: Getter):
         if not isinstance(fn, types.FunctionType) or "<" in fn.__qualname__:
             raise TypeError("a transaction is a function defined at a module's top level, so every node can find it")
+        if inspect.isgeneratorfunction(fn) or inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+            raise TypeError("a transaction is a plain function: a generator or coroutine would not run in its entry")
         self.fn = fn
         self.cluster = cluster
         self.name = f"{fn.__module__}:{fn.__qualname__}"

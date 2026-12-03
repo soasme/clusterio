@@ -180,6 +180,8 @@ class Cluster:
         stopped applying the log (it still stores and votes), and ``failed``
         once it has stopped altogether; each after an error it logged.
         """
+        if store.applying() is not None:
+            raise RuntimeError("a transaction cannot read status(): it differs from node to node")
 
         def snapshot() -> builtins.dict[str, Any]:
             now = time.monotonic()

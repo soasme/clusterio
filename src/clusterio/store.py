@@ -187,7 +187,7 @@ class Store:
             value = OPS[op](self.conn, *args)
         except (Missing, sqlite3.Error):
             raise  # Not the entry's outcome but this node's: stop rather than diverge.
-        except (Exception, SystemExit) as e:  # what the entry does, the same on every node; not Ctrl-C
+        except BaseException as e:  # what the entry does, the same on every node: signals reach only the main thread
             self.conn.execute("ROLLBACK TO op")
             return Applied(rid, error=(type(e).__module__, type(e).__qualname__, _jsonable(_args(e))))
         finally:
@@ -260,7 +260,7 @@ def raise_error(error: tuple[str, str, list[Any]]) -> None:
         raise described from None
     for part in qualname.split("."):
         cls = getattr(cls, part, None)
-    if not (isinstance(cls, type) and issubclass(cls, (Exception, SystemExit))):
+    if not (isinstance(cls, type) and issubclass(cls, BaseException)):
         raise described
     try:
         exception = cls(*args)
@@ -507,8 +507,10 @@ def noop(conn: sqlite3.Connection) -> None:
 
 
 def call(conn: sqlite3.Connection, name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
-    """Run a transaction: the function registered as ``module:qualname``."""
-    return transaction_function(name)(*args, **kwargs)
+    """Run a transaction: the function registered as ``module:qualname``. Its result is a JSON value."""
+    result = transaction_function(name)(*args, **kwargs)
+    dumps(result)  # TypeError or ValueError, and its writes undone, on every node alike
+    return result
 
 
 TRANSACTIONS: dict[str, Callable[..., Any]] = {}
