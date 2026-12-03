@@ -39,12 +39,15 @@ clusterio run app.py:main           # the same, by path
 clusterio run app.py                # the function defaults to main
 clusterio run                       # a node that only stores and votes
 clusterio run app:main --node a --peers a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000 --data /var/lib/app
+clusterio run app.py -- --verbose   # app.py sees ["app.py", "--verbose"] in sys.argv
 ```
 
 `APP` is `module:function` or `path/to/file.py:function`. `run` starts the
 node, calls the function with no arguments, and stops the node when it
-returns; the function's `int` result is the exit status. With no `APP`, the
-node runs until Ctrl-C.
+returns; the function's `int` result is the exit status. Arguments after
+`--` are the app's `sys.argv[1:]`. With no `APP`, the node runs until
+Ctrl-C. A file named as a module that is already imported, such as
+`queue.py`, is refused: rename it.
 
 | Option | Overrides |
 | --- | --- |

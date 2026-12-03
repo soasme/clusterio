@@ -44,7 +44,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--node", help="this node's name (CLUSTERIO_NODE)")
     run.add_argument("--peers", help="every node: a=host:port,b=host:port (CLUSTERIO_PEERS)")
     run.add_argument("--data", help="directory for this node's database (CLUSTERIO_DATA)")
-    args = parser.parse_args(argv)
+    parser.epilog = "Arguments after -- go to APP, in its sys.argv: clusterio run app.py:main -- --verbose"
+    argv = list(sys.argv[1:] if argv is None else argv)
+    rest = argv[argv.index("--") + 1 :] if "--" in argv else []
+    args = parser.parse_args(argv[: argv.index("--")] if "--" in argv else argv)
 
     for option, variable in (("node", "CLUSTERIO_NODE"), ("peers", "CLUSTERIO_PEERS"), ("data", "CLUSTERIO_DATA")):
         if getattr(args, option):
@@ -53,7 +56,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"clusterio: node {node.node} of {','.join(sorted(node.peers))}, data in {node.data}", file=sys.stderr)
     try:
         if args.app:
-            result = load(args.app)()
+            app = load(args.app)
+            sys.argv = [args.app, *rest]
+            result = app()
             return result if isinstance(result, int) else 0
         threading.Event().wait()
     except KeyboardInterrupt:

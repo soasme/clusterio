@@ -253,6 +253,30 @@ def test_clusterio_run_with_options_and_a_file(tmp_path: Path) -> None:
         assert c.dict("d")["k"] == 1
 
 
+def test_clusterio_run_passes_the_arguments_after_the_app(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("import sys\n\ndef main():\n    print(sys.argv)\n")
+    for extra in (["--", "-x", "1"], ["--node", "n"]):
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "clusterio.cli",
+                "run",
+                str(tmp_path / "app.py"),
+                "--data",
+                str(tmp_path / "d"),
+                *extra,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.strip() == repr(
+            [str(tmp_path / "app.py"), *extra[1:]] if extra[0] == "--" else [str(tmp_path / "app.py")]
+        )
+
+
 def test_clusterio_run_refuses_a_file_named_as_an_imported_module(tmp_path: Path) -> None:
     (tmp_path / "queue.py").write_text("def main():\n    pass\n")
     done = subprocess.run(

@@ -150,6 +150,13 @@ one round trip per entry to catch up, as the paper's basic rule has it.
 Followers now say where their log may match, as §5.3 suggests, and a
 regression test counts the round trips.
 
+[`tests/test_durability.py`](../tests/test_durability.py) runs three nodes
+as processes that write as fast as they can while one after another is
+killed with SIGKILL and restarted: of about 10,000 writes acknowledged in a
+run, none may be lost or applied twice. Twenty-four threads across three
+nodes increment one counter through transactions, and the count must be
+exact.
+
 [`tests/test_wire.py`](../tests/test_wire.py) feeds a node random and
 malformed messages: each is either refused, leaving the node unchanged, or
 accepted, keeping every clause of `raft.Node`. Garbage on a real node's

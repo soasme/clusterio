@@ -116,7 +116,7 @@ Raised by a write that cannot reach a majority within the cluster's
 ## Command line
 
 ```text
-clusterio run [APP] [--node NAME] [--peers PEERS] [--data DIR]
+clusterio run [APP] [--node NAME] [--peers PEERS] [--data DIR] [-- ARGS...]
 ```
 
 Start a node, call `APP` (`module:function` or `file.py:function`; the
