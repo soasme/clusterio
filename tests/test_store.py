@@ -1,0 +1,76 @@
+"""The state machine, entry by entry: what every node computes from the same log.
+
+These drive ``Store.apply`` directly, with entries as the log holds them,
+so each property is checked where it is decided rather than through a
+node's timing.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import clusterio
+from clusterio import store
+from clusterio.store import Store
+
+
+def entry(rid: str | None, now: float, *op: Any) -> str:
+    return json.dumps({"id": rid, "now": now, "op": list(op)})
+
+
+def entry_time() -> float:
+    return clusterio.now()
+
+
+store.TRANSACTIONS["test_store:entry_time"] = entry_time
+
+
+def test_an_entry_retried_under_the_same_id_is_applied_once() -> None:
+    """A write sent again, to a new leader or after a lost answer, lands twice in the log; it counts once."""
+    s = Store(":memory:")
+    once = entry("node:boot:1", 1, "list_extend", "l", ["x"])
+    results = s.apply(1, [once, entry("node:boot:2", 1, "list_extend", "l", ["y"]), once])
+    assert store.list_values(s.conn, "l") == ["x", "y"]
+    assert results[2].error is None and results[2].value is None  # the retry's caller has its answer already
+    s.apply(4, [once])  # in a later batch too
+    assert store.list_values(s.conn, "l") == ["x", "y"]
+
+
+def test_entries_without_an_id_are_each_applied() -> None:
+    s = Store(":memory:")
+    s.apply(1, [entry(None, 1, "list_extend", "l", ["x"])] * 3)
+    assert store.list_values(s.conn, "l") == ["x", "x", "x"]
+
+
+def test_the_clock_of_the_state_never_goes_back() -> None:
+    """Entries carry their maker's clock; one made on a slow clock does not move time back, as leases need."""
+    s = Store(":memory:")
+    times = [100.0, 50.0, 100.5, 99.0, 200.0]
+    results = s.apply(1, [entry(f"r{k}", t, "call", "test_store:entry_time", [], {}) for k, t in enumerate(times)])
+    assert [r.value for r in results] == [100.0, 100.0, 100.5, 100.5, 200.0]
+    restarted = s.apply(6, [entry("r9", 10.0, "call", "test_store:entry_time", [], {})])
+    assert restarted[0].value == 200.0  # kept with the state, not with the process
+
+
+def lease(s: Store, index: int, now: float, fn: str, *args: Any) -> Any:
+    [result] = s.apply(index, [entry(f"r{index}", now, "call", f"clusterio.coordination:{fn}", list(args), {})])
+    assert result.error is None, result.error
+    return result.value
+
+
+def test_a_lease_renewed_in_time_is_kept_and_one_that_lapsed_is_not_brought_back() -> None:
+    from clusterio import coordination
+
+    for fn in (coordination._acquire, coordination._renew):  # registered as a lock would register them
+        store.TRANSACTIONS.setdefault(f"clusterio.coordination:{fn.__name__}", fn)
+    s = Store(":memory:")
+    table, name = "clusterio.mutexes", "m"
+    assert lease(s, 1, 100.0, "_acquire", table, name, 1, "a", 10.0) == 1
+    assert lease(s, 2, 105.0, "_acquire", table, name, 1, "b", 10.0) == 0  # held
+    assert lease(s, 3, 109.0, "_renew", table, name, ["a"], 10.0) == ["a"]  # in time: now until 119
+    assert lease(s, 4, 118.0, "_acquire", table, name, 1, "b", 10.0) == 0  # still held, thanks to the renewal
+    assert lease(s, 5, 130.0, "_renew", table, name, ["a"], 10.0) == []  # lapsed at 119: not renewed
+    assert lease(s, 6, 130.5, "_acquire", table, name, 1, "b", 10.0) == 2  # free, with a greater token
+    assert lease(s, 7, 131.0, "_renew", table, name, ["a", "b"], 10.0) == ["b"]
+    assert lease(s, 8, 131.0, "_renew", table, "no such name", ["a"], 10.0) == []

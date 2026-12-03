@@ -1,4 +1,4 @@
-.PHONY: check lint types spec test mutants spec-deep docs deploy-docs
+.PHONY: check lint types spec test mutants mutants-api spec-deep docs deploy-docs
 
 # Everything a change must pass.
 check: lint types spec test
@@ -20,6 +20,10 @@ test:
 # Plant known Raft bugs in clusterio.raft; the tests or the node's models must catch each.
 mutants:
 	uv run python tests/mutants.py
+
+# Plant bugs above Raft: the state machine, coordination, asyncio, the node. Each must fail the tests named with it.
+mutants-api:
+	uv run python tests/api_mutants.py
 
 # A larger model: minutes, not seconds. Run before a release.
 spec-deep:

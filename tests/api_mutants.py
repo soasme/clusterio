@@ -1,0 +1,201 @@
+"""Plant bugs above the Raft core and check the tests find each: ``make mutants-api``.
+
+``mutants.py`` plants Raft bugs; these are the bugs a state machine, a
+coordination type or a node's plumbing could have: an op that is not
+atomic, a lease that never lapses, an undo that never runs. Each names the
+tests that should catch it, so a run takes minutes; a mutant they miss is a
+hole in them. Source files are rewritten in place and restored at the end.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+SRC = Path(__file__).parent.parent / "src" / "clusterio"
+
+API = ["tests/test_api.py"]
+COORDINATION = ["tests/test_coordination.py"]
+AIO = ["tests/test_aio.py"]
+CLUSTER = ["tests/test_cluster.py"]
+WIRE = ["tests/test_wire.py"]
+FAILURE = ["tests/test_failure.py"]
+RAFT = ["tests/test_raft.py"]
+STORE = ["tests/test_store.py"]
+
+# name: (file, before, after, tests)
+MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
+    # The state machine.
+    "popitem takes the first key": ("store.py", "ORDER BY rowid DESC LIMIT 1", "ORDER BY rowid LIMIT 1", API),
+    "pop leaves a gap": (
+        "store.py",
+        '    conn.execute("DELETE FROM lists WHERE name = ? AND pos = ?", (name, pos))\n    _shift(conn, name, pos + 1, -1)',
+        '    conn.execute("DELETE FROM lists WHERE name = ? AND pos = ?", (name, pos))',
+        API,
+    ),
+    "sort ignores reverse": (
+        "store.py",
+        "sorted(list_values(conn, name), reverse=reverse)",
+        "sorted(list_values(conn, name))",
+        API,
+    ),
+    "a failed transaction keeps its writes": (
+        "store.py",
+        'self.conn.execute("ROLLBACK TO op")',
+        "pass",
+        API + FAILURE,
+    ),
+    "a retried write is applied twice": (
+        "store.py",
+        'if self.conn.execute("SELECT 1 FROM requests WHERE id = ?", (rid,)).fetchone():',
+        "if False:",
+        STORE,
+    ),
+    "time goes back with a slow clock": (
+        "store.py",
+        'clock = max(self.meta("now", 0.0), entry["now"])',
+        'clock = entry["now"]',
+        STORE,
+    ),
+    "a dict key in a value turns into a string": ("store.py", "    _check_keys(value)\n", "", API),
+    "a malformed entry stops every node": (
+        "store.py",
+        "if entry is None:  # every node skips it alike",
+        "if False:  # every node skips it alike",
+        WIRE,
+    ),
+    "remove is two steps": (
+        "data.py",
+        '_write(self._cluster, "list_remove", self.name, value)',
+        "del self[self.index(value)]",
+        CLUSTER,
+    ),
+    # Coordination.
+    "a semaphore grants one permit too many": (
+        "coordination.py",
+        "elif len(holders) < value:",
+        "elif len(holders) <= value:",
+        COORDINATION,
+    ),
+    "a lapsed lease still counts": (
+        "coordination.py",
+        'holders = {p: lease for p, lease in held["holders"].items() if lease[0] > now}',
+        'holders = dict(held["holders"])',
+        API + COORDINATION,
+    ),
+    "a lapsed lease is renewed": (
+        "coordination.py",
+        'kept = [p for p in permits if p in held["holders"] and held["holders"][p][0] > now]',
+        'kept = [p for p in permits if p in held["holders"]]',
+        STORE,
+    ),
+    "tokens do not grow": ("coordination.py", 'held["fence"] += 1', 'held["fence"] = 1', COORDINATION),
+    "a barrier releases one party early": (
+        "coordination.py",
+        'if b["arrived"] == parties:',
+        'if b["arrived"] == parties - 1:',
+        COORDINATION,
+    ),
+    "a reset does not break waiters": (
+        "coordination.py",
+        'b["reset"] = [*b["reset"], b["generation"]][-_HISTORY:]',
+        "pass",
+        COORDINATION,
+    ),
+    "a queue takes more than maxsize": (
+        "coordination.py",
+        "if maxsize > 0 and len(q) + len(items) > maxsize:",
+        "if maxsize > 0 and len(q) + len(items) > maxsize + 1:",
+        COORDINATION,
+    ),
+    "a queue is last in, first out": ("coordination.py", "[True, q.pop(0)]", "[True, q.pop()]", COORDINATION),
+    "1 and True are two elements": (
+        "coordination.py",
+        "    if isinstance(value, bool):\n        value = int(value)\n    elif",
+        "    if",
+        COORDINATION,
+    ),
+    "a renewer runs on after its node closed": (
+        "coordination.py",
+        "            except Exception:  # the node closed or stopped: the leases lapse",
+        "            except ZeroDivisionError:",
+        COORDINATION,
+    ),
+    # asyncio.
+    "a cancelled call is never undone": (
+        "aio.py",
+        "def _undo(undo: Callable[[R], object], result: R) -> None:\n    try:",
+        "def _undo(undo: Callable[[R], object], result: R) -> None:\n    return\n    try:",
+        AIO,
+    ),
+    "an item given back goes last": (
+        "coordination.py",
+        'List(_in_transaction, f"clusterio.queue:{name}").insert(0, item)',
+        'List(_in_transaction, f"clusterio.queue:{name}").append(item)',
+        AIO,
+    ),
+    "a cancelled party leaves the barrier whole": (
+        "aio.py",
+        "threading.Thread(target=b._break, args=(b.name, generation), daemon=True).start()",
+        "pass",
+        AIO,
+    ),
+    # The node.
+    "sync does not wait": ("cluster.py", '        self.write("noop")', "        pass", CLUSTER),
+    "close does not wake waiters": (
+        "cluster.py",
+        'future.set_exception(RuntimeError(f"node {self.node} is closed"))\n        self._wake()',
+        'future.set_exception(RuntimeError(f"node {self.node} is closed"))',
+        API + AIO,
+    ),
+    "a halted node takes writes": (
+        "cluster.py",
+        '        if self._halted:\n            raise RuntimeError(f"node {self.node} stopped applying',
+        '        if False:\n            raise RuntimeError(f"node {self.node} stopped applying',
+        FAILURE,
+    ),
+    "a leader takes a malformed forward": (
+        "cluster.py",
+        "and store.parse_entry(entry) is not None",
+        "",
+        WIRE,
+    ),
+    "a large entry is dropped from its batch": (
+        "replica.py",
+        "if n and size > BATCH_BYTES:",
+        "if size > BATCH_BYTES:",
+        RAFT,
+    ),
+    "frames from another cluster are taken": (
+        "net.py",
+        'if message.get("cluster") != self.cluster:',
+        "if False:",
+        WIRE,
+    ),
+}
+
+
+def main() -> int:
+    names = sys.argv[1:] or list(MUTANTS)
+    originals = {f: (SRC / f).read_text() for f in {MUTANTS[n][0] for n in names}}
+    missed = []
+    try:
+        for name in names:
+            file, before, after, tests = MUTANTS[name]
+            assert originals[file].count(before) == 1, f"{name}: the code to change is not there once"
+            (SRC / file).write_text(originals[file].replace(before, after))
+            command = ["uv", "run", "pytest", "-x", "-q", "-p", "no:cacheprovider", "-o", "timeout=60", *tests]
+            caught = subprocess.run(command, capture_output=True).returncode != 0
+            (SRC / file).write_text(originals[file])
+            print(f"{'caught' if caught else 'MISSED'}  {name}", flush=True)
+            if not caught:
+                missed.append(name)
+    finally:
+        for file, text in originals.items():
+            (SRC / file).write_text(text)
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
