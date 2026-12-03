@@ -46,7 +46,20 @@ def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
 
 
 def dumps(value: Any) -> str:
+    """JSON text of ``value``; ``TypeError`` for a dict key that JSON would turn into a string."""
+    _check_keys(value)
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def _check_keys(value: Any) -> None:
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise TypeError(f"keys of a dict in a JSON value are str, not {type(k).__name__}: {k!r}")
+            _check_keys(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            _check_keys(v)
 
 
 @dataclass

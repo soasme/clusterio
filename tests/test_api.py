@@ -265,3 +265,13 @@ def waits() -> None:
 def test_a_transaction_cannot_wait(cluster: Cluster) -> None:
     with pytest.raises(RuntimeError):
         cluster.transaction(waits.fn)()
+
+
+def test_values_that_json_would_change_or_cannot_hold_are_refused(cluster: Cluster) -> None:
+    d = cluster.dict("d")
+    for bad in ({1, 2}, b"x", float("nan"), float("inf"), {1: "x"}, [{"ok": {None: 1}}], object()):
+        with pytest.raises((TypeError, ValueError)):
+            d["k"] = bad
+    assert "k" not in d
+    d["k"] = (1, [2, {"a": None}])
+    assert d["k"] == [1, [2, {"a": None}]]
