@@ -104,7 +104,6 @@ TABS = [
     ("Internals", "architecture"),
     ("Reference", "api"),
 ]
-ECOSYSTEM = [("Temporal Typing", "https://temporal-typing.julin.ai/"), ("Tanny", "https://tanny.julin.ai/")]
 
 LOGO_SVG = """<svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
   <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
@@ -297,16 +296,8 @@ def render_page(idx: int, version: str) -> tuple[str, list[dict[str, str]]]:
         f'<div class="nav-group"><div class="nav-group-title">{html.escape(sec)}</div><ul class="nav-list">{"".join(items)}</ul></div>'
         for sec, items in groups.items()
     )
-    sidebar += (
-        '<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list">'
-        + "".join(f'<li><a href="{u}">{html.escape(n)} &nearr;</a></li>' for n, u in ECOSYSTEM)
-        + "</ul></div>"
-    )
     active = ' class="active"'
     nav = "".join(f'<a href="{rel_root}{href(s)}"{active if t == section else ""}>{t}</a>' for t, s in TABS)
-    nav += '<span class="nav-sep" aria-hidden="true"></span>' + "".join(
-        f'<a class="eco-link" href="{u}">{html.escape(n)} &nearr;</a>' for n, u in ECOSYSTEM
-    )
     h3 = ' class="toc-h3"'
     toc_html = "".join(
         f'<li{h3 if tag == "h3" else ""}><a href="#{hid}">{html.escape(label)}</a></li>' for tag, hid, label in toc

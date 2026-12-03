@@ -108,8 +108,6 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 .top-nav a { font-size: 14px; color: var(--muted); white-space: nowrap; }
 .top-nav a:hover { color: var(--fg); text-decoration: none; }
 .top-nav a.active { color: var(--fg); font-weight: 600; }
-.top-nav .nav-sep { width: 1px; height: 14px; background: var(--line); }
-.top-nav a.eco-link { font-size: 13px; color: var(--muted); }
 .header-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .search-trigger {
   display: inline-flex;
