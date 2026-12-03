@@ -26,14 +26,24 @@ def run(coroutine: Any) -> Any:
     return asyncio.run(asyncio.wait_for(coroutine, 30))
 
 
-def slow(fn: Any, seconds: float) -> Any:
-    """``fn``, taking ``seconds`` longer: a write whose caller is cancelled while it is on the way."""
+class Slow:
+    """``fn``, taking ``seconds`` longer: a write whose caller is cancelled while it is on the way.
 
-    def call(*args: Any) -> Any:
-        time.sleep(seconds)
-        return fn(*args)
+    ``done`` is set once the write has been made, so a test can check what
+    followed it, rather than a state from before it.
+    """
 
-    return call
+    def __init__(self, fn: Any, seconds: float):
+        self.fn, self.seconds = fn, seconds
+        self.done = threading.Event()
+        self.results: list[Any] = []
+
+    def __call__(self, *args: Any) -> Any:
+        time.sleep(self.seconds)
+        result = self.fn(*args)
+        self.results.append(result)
+        self.done.set()
+        return result
 
 
 async def ticks_while(coroutine: Any) -> tuple[Any, int]:
@@ -97,7 +107,7 @@ def test_a_get_cancelled_after_it_took_an_item_puts_it_back_first(cluster: Clust
     q = cluster.aio.queue("q")
     q.put_nowait("first")
     q.put_nowait("second")
-    q._q._get = slow(q._q._get, 0.3)  # type: ignore[method-assign]
+    q._q._get = taking = Slow(q._q._get, 0.3)  # type: ignore[method-assign]
 
     async def main() -> None:
         getter = asyncio.ensure_future(q.get())
@@ -107,7 +117,8 @@ def test_a_get_cancelled_after_it_took_an_item_puts_it_back_first(cluster: Clust
             await getter
 
     run(main())
-    assert cluster.wait_for(lambda: cluster.queue("q").qsize() == 2, timeout=5)
+    assert taking.done.wait(5) and taking.results == [[True, "first"]]  # it took the item, for no one
+    assert cluster.wait_for(lambda: cluster.queue("q").qsize() == 2, timeout=5)  # and gave it back
     assert cluster.queue("q").get_nowait() == "first"
 
 
@@ -135,7 +146,7 @@ def test_lock_excludes_across_tasks_and_gives_tokens(cluster: Cluster) -> None:
 
 def test_an_acquire_cancelled_after_it_took_the_lock_gives_it_back(cluster: Cluster) -> None:
     lock = cluster.aio.lock("l", ttl=30)
-    lock._leases._try = slow(lock._leases._try, 0.3)  # type: ignore[method-assign]
+    lock._leases._try = granting = Slow(lock._leases._try, 0.3)  # type: ignore[method-assign]
 
     async def main() -> None:
         acquirer = asyncio.ensure_future(lock.acquire())
@@ -145,6 +156,7 @@ def test_an_acquire_cancelled_after_it_took_the_lock_gives_it_back(cluster: Clus
             await acquirer
 
     run(main())
+    assert granting.done.wait(5) and granting.results[0] > 0  # it was granted, for no one
     # Not held for 30 s by nobody: given back once the grant arrived.
     assert cluster.lock("l").acquire(timeout=5)
 
