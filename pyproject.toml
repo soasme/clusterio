@@ -39,6 +39,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-timeout>=2.4.0",
     "ruff>=0.17.6",
     "tanny>=0.3.0",
     "ty>=1.0.0",
@@ -55,3 +56,5 @@ ignore = ["E501"]
 testpaths = ["tests"]
 # An exception in a thread a test started fails the test.
 filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]
+# A test that hangs fails, with every thread's stack, instead of stalling CI.
+timeout = 300

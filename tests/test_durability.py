@@ -98,12 +98,13 @@ def test_no_acknowledged_write_is_lost_when_nodes_are_killed(tmp_path: Path, see
     assert len(acked) > 100, f"only {len(acked)} writes acknowledged"
     nodes = {n: Cluster(node=n, peers=peers, data=tmp_path / n, timeout=2) for n in names}
     try:
+        deadline = time.monotonic() + 30
         while True:
             try:
                 nodes["a"].sync()
                 break
             except Unavailable:
-                pass
+                assert time.monotonic() < deadline, "the restarted cluster does not commit"
         for n in nodes.values():
             n.sync()
         final = [list(n.list("acked")) for n in nodes.values()]
