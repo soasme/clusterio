@@ -55,18 +55,28 @@ def _left(deadline: float | None) -> float | None:
 # Leases: a semaphore's permits, and a lock's.
 
 
-def _acquire(table: str, name: str, value: int, permit: str, ttl: float) -> bool:
+# The state of a name: {"value": permits, "fence": tokens granted, "holders": {permit: [until, token]}}.
+
+
+def _acquire(table: str, name: str, value: int, permit: str, ttl: float) -> int:
+    """Grant ``permit`` a lease: its fencing token, or 0 if every permit is held."""
     sems = _state(table)
-    held: builtins.dict[str, Any] = sems.get(name) or {"value": value, "holders": {}}
+    held: builtins.dict[str, Any] = sems.get(name) or {"value": value, "fence": 0, "holders": {}}
     if held["value"] != value:
         raise ValueError(f"{name!r} is a semaphore of value {held['value']}, not {value}")
     now = _now()
-    holders = {p: until for p, until in held["holders"].items() if until > now}
-    granted = permit in holders or len(holders) < value
-    if granted:
-        holders[permit] = now + ttl
-    sems[name] = {"value": value, "holders": holders}
-    return granted
+    holders = {p: lease for p, lease in held["holders"].items() if lease[0] > now}
+    if permit in holders:
+        token = holders[permit][1]
+    elif len(holders) < value:
+        held["fence"] += 1
+        token = held["fence"]
+    else:
+        token = 0
+    if token:
+        holders[permit] = [now + ttl, token]
+    sems[name] = {**held, "holders": holders}
+    return token
 
 
 def _renew(table: str, name: str, permits: builtins.list[str], ttl: float) -> builtins.list[str]:
@@ -76,9 +86,9 @@ def _renew(table: str, name: str, permits: builtins.list[str], ttl: float) -> bu
     if held is None:
         return []
     now = _now()
-    kept = [p for p in permits if held["holders"].get(p, 0) > now]
+    kept = [p for p in permits if p in held["holders"] and held["holders"][p][0] > now]
     for p in kept:
-        held["holders"][p] = now + ttl
+        held["holders"][p][0] = now + ttl
     sems[name] = held
     return kept
 
@@ -111,13 +121,14 @@ class _Leases:
         self._keep = Transaction(_renew, cluster)
         self._give = Transaction(_release, cluster)
         self._permits: builtins.list[str] = []
+        self._tokens: builtins.dict[str, int] = {}
         self._guard = threading.Lock()
         self._renewer: threading.Thread | None = None
 
     def _acquire(self, blocking: bool, timeout: float | None) -> bool:
         deadline = _deadline(timeout)
         permit = secrets.token_hex(8)
-        while not self._take(self._table, self.name, self.value, permit, self.ttl):
+        while not (token := self._take(self._table, self.name, self.value, permit, self.ttl)):
             if not blocking or (deadline is not None and time.monotonic() >= deadline):
                 return False
             # Wait until a permit is given back or a lease lapses, as this node sees it, then try again.
@@ -126,6 +137,7 @@ class _Leases:
             self._cluster().wait_for(lambda: self._free() > 0, timeout=lapse if left is None else min(lapse, left))
         with self._guard:
             self._permits.append(permit)
+            self._tokens[permit] = token
             if self._renewer is None:
                 self._renewer = threading.Thread(target=self._renew, name=f"clusterio-{self.name}", daemon=True)
                 self._renewer.start()
@@ -137,20 +149,33 @@ class _Leases:
             if not self._permits:
                 return False
             permit = self._permits.pop()
+            self._tokens.pop(permit, None)
         return bool(self._give(self._table, self.name, permit))
+
+    @property
+    def token(self) -> int | None:
+        """The fencing token of the permit this object took last and holds, or None.
+
+        Tokens grow with every grant of the name. A resource outside
+        clusterio that is told the token with each request, and refuses
+        tokens lower than the highest it has seen, is safe from a holder
+        whose lease lapsed during a pause.
+        """
+        with self._guard:
+            return self._tokens[self._permits[-1]] if self._permits else None
 
     def _free(self) -> int:
         held = Dict(self._cluster, self._table).get(self.name)
         if held is None:
             return self.value
         now = time.time()
-        return held["value"] - sum(until > now for until in held["holders"].values())
+        return held["value"] - sum(lease[0] > now for lease in held["holders"].values())
 
     def _next_lapse(self) -> float:
         held = Dict(self._cluster, self._table).get(self.name)
         if not held or not held["holders"]:
             return 0.0
-        return max(0.0, min(held["holders"].values()) - time.time())
+        return max(0.0, min(lease[0] for lease in held["holders"].values()) - time.time())
 
     def _renew(self) -> None:
         """Renew the permits held every ``ttl / 3``; stop once none are, deciding under the guard acquire takes."""
@@ -167,6 +192,7 @@ class _Leases:
                 continue
             with self._guard:
                 self._permits = [p for p in self._permits if p in kept or p not in permits]
+                self._tokens = {p: t for p, t in self._tokens.items() if p in self._permits}
 
 
 class Semaphore(_Leases):

@@ -75,10 +75,35 @@ semaphore's name must give the same `value`; a different one raises
 | `release()` | Give it back: `RuntimeError` for a lock not held, `ValueError` for a semaphore released too often |
 | `locked()` | A lock only: whether some holder holds it, as this node sees it |
 | `with ...:` | `acquire()`, then `release()` |
+| `token` | The fencing token of the permit this object holds, or `None` |
 
-A lease guarantees one holder only as far as clocks and pauses allow. When
-the work itself writes to clusterio, do the write in a transaction that
-checks the condition it depends on; that is exact, whatever the clocks.
+A lease guarantees one holder only as far as clocks and pauses allow: a
+holder paused longer than `ttl` wakes still believing it holds the lock.
+Two ways to be exact, whatever the clocks:
+
+- When the work writes to clusterio, do the write in a transaction that
+  checks the condition it depends on.
+- When it writes elsewhere, send the lock's **fencing token** with each
+  request. Tokens grow with every grant of the name, so the resource keeps
+  the highest token it has seen and refuses lower ones: a holder whose lease
+  lapsed has a lower token than the one that took over.
+
+```python
+import clusterio
+
+storage = {"token": 0, "value": None}  # stands for a database or a service
+
+
+def write(token, value):
+    if token < storage["token"]:
+        raise PermissionError("a newer holder has written")
+    storage.update(token=token, value=value)
+
+
+with clusterio.lock("writer") as lock:
+    write(lock.token, "hello")
+print(storage)
+```
 
 ## Events
 

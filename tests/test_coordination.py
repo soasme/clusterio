@@ -404,3 +404,30 @@ def test_module_functions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         assert clusterio.barrier("solo", 1).wait() == 0
     finally:
         clusterio.cluster.default().close()
+
+
+def test_fencing_tokens_grow_with_every_grant(cluster: Cluster) -> None:
+    lock, other = cluster.lock("l", ttl=0.3), cluster.lock("l", ttl=0.3)
+    assert lock.token is None
+    lock.acquire()
+    first = lock.token
+    assert first is not None and first > 0
+    lock.release()
+    assert lock.token is None
+    with other:
+        assert other.token is not None and other.token > first
+    sem = cluster.semaphore("s", 2)
+    sem.acquire()
+    sem.acquire()
+    a = sem.token
+    sem.release()
+    assert sem.token is not None and sem.token < a  # the permit still held is the earlier
+    sem.release()
+
+
+def test_a_lapsed_holder_has_a_lower_token_than_the_next(cluster: Cluster) -> None:
+    lock = cluster.lock("l", ttl=0.2)
+    stale = lock._take(lock._table, lock.name, 1, "paused holder", 0.2)  # held, and never renewed
+    assert lock.acquire(timeout=2)
+    assert lock.token is not None and lock.token > stale
+    lock.release()
