@@ -1,0 +1,190 @@
+"""What a node does when something goes wrong inside it: it stops, says so, and never diverges.
+
+- A node without a transaction's code stops applying the log, still stores
+  and votes, refuses writes, and resumes from where it stopped once it has
+  the code again.
+- A node whose step raises stops altogether; the others go on.
+- A node that cannot start raises from its constructor.
+- Errors raised in a transaction reach the caller as what they were.
+"""
+
+from __future__ import annotations
+
+import socket
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_cluster import Nodes, eventually, free_ports
+
+import clusterio
+from clusterio import Cluster, store
+
+
+def bump(name: str) -> int:
+    counters = clusterio.dict("counters")
+    counters[name] = counters.get(name, 0) + 1
+    return counters[name]
+
+
+def lacking_code_on(monkeypatch: pytest.MonkeyPatch, node: Cluster) -> None:
+    """Make ``node``, and only it, unable to find any transaction's code."""
+    find = store.transaction_function
+
+    def without(name: str) -> Any:
+        current = store.applying()
+        if current is not None and current[0] is node.store.conn:
+            raise store.Missing(name)
+        return find(name)
+
+    monkeypatch.setattr(store, "transaction_function", without)
+
+
+def test_a_node_without_a_transactions_code_stops_applying_but_not_voting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.nodes[nodes.leader()]
+        lacking = nodes.nodes[nodes.follower()]
+        lacking_code_on(monkeypatch, lacking)
+        assert leader.transaction(bump)("hits") == 1
+        eventually(lambda: lacking.status()["halted"])
+        stopped_at = lacking.status()["applied"]
+
+        # It refuses writes, and says why.
+        with pytest.raises(RuntimeError, match="stopped applying"):
+            lacking.dict("d")["k"] = 1
+        with pytest.raises(RuntimeError, match="stopped applying"):
+            lacking.wait_for(lambda: False, timeout=1)
+
+        # The others go on, and it still stores the log: with its vote, a majority can lose another node.
+        assert leader.transaction(bump)("hits") == 2
+        other = next(n for n in nodes.nodes.values() if n is not leader and n is not lacking)
+        nodes.stop(other.node)
+        leader.dict("d")["still"] = "committing"
+        eventually(lambda: len(lacking.raft.log) == len(leader.raft.log))
+        assert lacking.status()["applied"] == stopped_at
+        assert lacking.status()["failed"] is False
+
+        # With the code again, after a restart, it applies from where it stopped and catches up.
+        monkeypatch.undo()
+        nodes.stop(lacking.node)
+        back = nodes.start(lacking.node)
+        assert back.wait_for(lambda: back.dict("counters").get("hits") == 2, timeout=10)
+        assert back.wait_for(lambda: back.dict("d").get("still") == "committing", timeout=10)
+        assert back.status()["halted"] is False
+    finally:
+        nodes.close()
+
+
+def test_a_node_whose_step_raises_stops_and_the_others_go_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.nodes[nodes.leader()]
+        broken = nodes.nodes[nodes.follower()]
+
+        def fail(message: Any) -> Any:
+            raise ZeroDivisionError("a bug in the step")
+
+        monkeypatch.setattr(broken.raft, "receive", fail)
+        leader.dict("d")["k"] = 1
+        eventually(lambda: broken.status()["failed"])
+        assert broken.status()["halted"] is True
+        for i in range(5):
+            leader.dict("d")[f"after{i}"] = i  # two of three still commit
+        with pytest.raises(RuntimeError, match="stopped applying"):
+            broken.dict("d")["k"] = 2
+    finally:
+        nodes.close()
+
+
+def test_a_node_whose_clock_tick_raises_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with Cluster(data=tmp_path) as c:
+        c.dict("d")["k"] = 1
+
+        def fail(now: float) -> Any:
+            raise ZeroDivisionError("a bug in the tick")
+
+        monkeypatch.setattr(c.raft, "tick", fail)
+        eventually(lambda: c.status()["failed"])
+        assert c.dict("d")["k"] == 1  # reads of what it applied still work
+
+
+def test_a_node_that_cannot_listen_raises_from_its_constructor(tmp_path: Path) -> None:
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        (other,) = free_ports(1)
+        peers = {"a": f"127.0.0.1:{port}", "b": f"127.0.0.1:{other}"}
+        before = threading.active_count()
+        with pytest.raises(OSError):
+            Cluster(node="a", peers=peers, data=tmp_path / "a")
+        eventually(lambda: threading.active_count() <= before)
+
+
+def outer(name: str) -> int:
+    first = inner(name)
+    return first + inner(name)
+
+
+@clusterio.transaction
+def inner(name: str) -> int:
+    return bump(name)
+
+
+def test_a_transaction_calling_a_transaction_is_one_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLUSTERIO_DATA", str(tmp_path))
+    monkeypatch.setattr(clusterio.cluster, "_default", None)
+    try:
+        c = clusterio.cluster.default()
+        before = len(c.raft.log)
+        assert c.transaction(outer)("n") == 3
+        assert len(c.raft.log) == before + 1
+        assert c.dict("counters")["n"] == 2
+    finally:
+        clusterio.cluster.default().close()
+
+
+class Refused(Exception):
+    """An exception of the caller's own, raised from a transaction."""
+
+
+def refuse(reason: str) -> None:
+    clusterio.dict("d")["written"] = True
+    raise Refused(reason, 42)
+
+
+def raise_unjsonable() -> None:
+    raise ValueError(object(), {1, 2})
+
+
+def raise_local() -> None:
+    class Local(Exception):
+        pass
+
+    raise Local("x")
+
+
+def test_errors_reach_the_caller_as_what_they_were(tmp_path: Path) -> None:
+    with Cluster(data=tmp_path) as c:
+        with pytest.raises(Refused) as e:
+            c.transaction(refuse)("no")
+        assert e.value.args == ("no", 42)
+        assert "written" not in c.dict("d")
+        with pytest.raises(ValueError) as v:
+            c.transaction(raise_unjsonable)()
+        assert all(isinstance(a, str) for a in v.value.args)  # the arguments, as text
+        with pytest.raises(RuntimeError, match="Local"):
+            c.transaction(raise_local)()  # its class cannot be found by name
+        c.dict("d")["after"] = 1
+
+
+def test_comparisons_with_other_types(tmp_path: Path) -> None:
+    with Cluster(data=tmp_path) as c:
+        d, lst = c.dict("d"), c.list("l")
+        assert d != 5 and lst != "x" and d != lst
+        assert d == {} and lst == []
+        assert repr(d) == "clusterio.dict('d')" and repr(lst) == "clusterio.list('l')"

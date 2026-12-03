@@ -176,8 +176,9 @@ class Cluster:
         ``role`` is ``leader``, ``candidate`` or ``follower``; ``commit_index``
         is how many entries this node knows committed, and ``applied`` how
         many it has applied. On a leader, ``heard`` gives the seconds since
-        each peer last answered. ``failed`` is True once the node has
-        stopped, after an error it logged.
+        each peer last answered. ``halted`` is True once the node has
+        stopped applying the log (it still stores and votes), and ``failed``
+        once it has stopped altogether; each after an error it logged.
         """
 
         def snapshot() -> builtins.dict[str, Any]:
@@ -193,6 +194,7 @@ class Cluster:
                 "applied": r.applied,
                 "log_length": len(r.node.terms),
                 "heard": {p: round(now - t, 3) for p, t in sorted(r.heard.items())} if r.role == "leader" else {},
+                "halted": self._halted,
                 "failed": self._failed,
                 "closed": self._closed,
             }
