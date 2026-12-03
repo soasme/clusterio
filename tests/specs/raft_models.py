@@ -1,4 +1,4 @@
-"""Models of clusterio.spec.RaftSpec for Tanny: ``make spec``.
+"""Models of clusterio.raft.RaftSpec, a whole cluster, for Tanny: ``make spec``.
 
 Two servers, up to term 3, logs of up to 2 entries, up to 8 messages.
 ``raft_deep.py`` holds larger models.
@@ -6,7 +6,7 @@ Two servers, up to term 3, logs of up to 2 entries, up to 8 messages.
 
 from temporal_typing import Model
 
-from clusterio.spec import RaftSpec
+from clusterio.raft import RaftSpec
 
 two_servers = Model(
     RaftSpec,

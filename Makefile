@@ -10,14 +10,14 @@ lint:
 types:
 	uv run ty check src
 
-# Model-check the Raft spec with Tanny.
+# Model-check with Tanny: the node that runs, against the clauses on it, and a cluster, against Raft's five safety properties.
 spec:
-	uv run tanny check --workers 4 --root src tests/specs/raft_models.py
+	uv run tanny check --workers 4 --root src tests/specs/node_models.py tests/specs/raft_models.py
 
 test:
 	uv run pytest -q
 
-# Plant known Raft bugs in clusterio.spec; the tests must catch each.
+# Plant known Raft bugs in clusterio.raft; the tests or the node's models must catch each.
 mutants:
 	uv run python tests/mutants.py
 

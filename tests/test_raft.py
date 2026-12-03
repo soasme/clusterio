@@ -1,7 +1,7 @@
 """The node that runs, under a network that loses, repeats and reorders, and nodes that crash.
 
 Each seed is one random behaviour. After every step the test checks the
-five safety properties ``clusterio.spec.RaftSpec`` states (Election Safety,
+five safety properties ``clusterio.raft.RaftSpec`` states (Election Safety,
 Leader Append-Only, Log Matching, Leader Completeness and State Machine
 Safety) on the nodes' real state, keeping the history they speak of. Then
 it heals the network and checks that the cluster commits again.
@@ -12,11 +12,14 @@ from __future__ import annotations
 import random
 
 import pytest
+from clauses import Clauses, snapshot
 
-from clusterio import spec
+from clusterio import raft
 from clusterio.cluster import TICK
-from clusterio.raft import ELECTION, Node
+from clusterio.replica import ELECTION, Replica
 from clusterio.store import Store, dict_keys, dumps
+
+NODE = Clauses(raft.Node)  # the clauses declared on the node, checked on running ones
 
 NAMES = ["a", "b", "c", "d", "e"]
 
@@ -26,13 +29,14 @@ class Sim:
         self.rng = random.Random(seed)
         self.names = NAMES[:size]
         self.stores = {x: Store(":memory:") for x in self.names}
-        self.nodes = {x: Node(x, self.names, self.stores[x], random.Random(self.rng.random())) for x in self.names}
+        self.nodes = {x: Replica(x, self.names, self.stores[x], random.Random(self.rng.random())) for x in self.names}
         self.network: list[dict] = []
         self.now = 0.0
         self.leaders: dict[int, str] = {}
         self.leader_logs: dict[str, tuple[int, tuple[tuple[int, str], ...]] | None] = {}
         self.committed: dict[int, tuple[tuple[int, str], int]] = {}  # index: (entry, term it was seen committed in)
         self.seen_commit: dict[str, int] = {}
+        self.before: dict[str, raft.Node | None] = dict.fromkeys(self.names)  # each node's state before the step
         self.values = 0
         for node in self.nodes.values():
             self.send(node.start(self.now))
@@ -55,52 +59,59 @@ class Sim:
         elif choice < 0.75:
             self.values += 1
             entry = dumps({"id": None, "now": self.now, "op": ["dict_set", "d", str(self.values), self.values]})
-            if node.propose([entry]):
-                self.send(node.replicate())
+            self.send(node.propose([entry]) or [])
         elif choice < 0.85:
             self.apply(node)
         elif choice < 0.93 and self.network:
             self.network.pop(self.rng.randrange(len(self.network)))
         elif choice < 0.96:
-            self.nodes[x] = Node(x, self.names, self.stores[x], random.Random(self.rng.random()))
+            self.nodes[x] = Replica(x, self.names, self.stores[x], random.Random(self.rng.random()))
+            self.before[x] = None  # a restart is not a step of the node
             self.send(self.nodes[x].start(self.now))
         self.check()
 
-    def apply(self, node: Node) -> None:
+    def apply(self, node: Replica) -> None:
         entries = node.committed()
         if entries:
             self.stores[node.id].apply(node.applied + 1, entries)
             node.applied += len(entries)
 
     def check(self) -> None:
-        """The five safety properties of the Raft paper's Figure 3, on the nodes' real state."""
+        """The clauses of raft.Node and the five safety properties of the Raft paper's Figure 3, on the nodes' real state."""
         nodes = list(self.nodes.values())
+        logs = {n.id: n.log for n in nodes}
         for n in nodes:
-            assert n.applied <= n.commit_index <= len(n.log)
+            # The clauses declared on raft.Node, on the running node.
+            NODE.check(self.before[n.id], n.node)
+            self.before[n.id] = snapshot(n.node)
+            # What the node stored is what it decided, so a restart resumes it.
+            assert self.stores[n.id].entries() == logs[n.id]
+            assert (self.stores[n.id].meta("term", 0), self.stores[n.id].meta("voted_for")) == (n.term, n.voted_for)
+            assert n.applied <= n.commit_index <= len(logs[n.id])
             if n.role == "leader":
                 # Election Safety: at most one leader is elected in a term.
                 assert self.leaders.setdefault(n.term, n.id) == n.id, f"two leaders in term {n.term}"
                 # Leader Append-Only: a leader only appends to its log.
                 before = self.leader_logs.get(n.id)
                 if before and before[0] == n.term:
-                    assert spec.is_prefix(before[1], tuple(n.log))
-            self.leader_logs[n.id] = (n.term, tuple(n.log)) if n.role == "leader" else None
+                    assert raft.is_prefix(before[1], tuple(logs[n.id]))
+            self.leader_logs[n.id] = (n.term, tuple(logs[n.id])) if n.role == "leader" else None
             # Record what each node counts as committed, and in which term.
             for k in range(self.seen_commit.get(n.id, 0) + 1, n.commit_index + 1):
                 # State Machine Safety: one entry per index, whoever applies it.
-                assert self.committed.setdefault(k, (n.log[k - 1], n.term))[0] == n.log[k - 1]
+                assert self.committed.setdefault(k, (logs[n.id][k - 1], n.term))[0] == logs[n.id][k - 1]
             self.seen_commit[n.id] = n.commit_index
         for n in nodes:
             for m in nodes:
                 # Log Matching: an entry with the same index and term means the same log up to it.
-                for k in range(1, min(len(n.log), len(m.log)) + 1):
-                    if n.log[k - 1][0] == m.log[k - 1][0]:
-                        assert n.log[:k] == m.log[:k]
+                for k in range(1, min(len(logs[n.id]), len(logs[m.id])) + 1):
+                    if logs[n.id][k - 1][0] == logs[m.id][k - 1][0]:
+                        assert logs[n.id][:k] == logs[m.id][:k]
             # Leader Completeness: a leader holds every entry committed in an earlier term.
             if n.role == "leader":
                 for k, (entry, term) in self.committed.items():
                     if term < n.term:
-                        assert k <= len(n.log) and n.log[k - 1] == entry
+                        assert k <= len(logs[n.id]) and logs[n.id][k - 1] == entry
         # The same entries give the same state.
         applied = {n.id: n.applied for n in nodes}
         for a in nodes:
@@ -141,11 +152,11 @@ def test_random_behaviours(seed: int, size: int) -> None:
 
 def test_restart_keeps_term_vote_and_log() -> None:
     store = Store(":memory:")
-    node = Node("a", ["a"], store)
+    node = Replica("a", ["a"], store)
     node.start(0.0)
     assert node.role == "leader"
     node.propose([dumps({"id": None, "now": 0.0, "op": ["noop"]})])
-    again = Node("a", ["a"], store)
+    again = Replica("a", ["a"], store)
     assert (again.term, again.voted_for, again.log) == (node.term, node.voted_for, node.log)
     assert again.role == "follower"
 
@@ -157,9 +168,9 @@ def test_agreed_index_is_the_papers_commit_rule() -> None:
     for size in range(1, 5):
         for log_length in range(0, 4):
             for match in itertools.product(range(0, log_length + 1), repeat=size - 1):
-                indexes = [i for i in range(1, log_length + 1) if spec.is_quorum(1 + sum(m >= i for m in match), size)]
+                indexes = [i for i in range(1, log_length + 1) if raft.is_quorum(1 + sum(m >= i for m in match), size)]
                 expected = max(indexes, default=0)
-                assert spec.agreed_index([log_length, *match]) == expected
+                assert raft.agreed_index([log_length, *match]) == expected
 
 
 def test_figure_8() -> None:
@@ -176,7 +187,7 @@ def test_figure_8() -> None:
     for x, terms in logs.items():
         stores[x].save_vote(3, None)
         stores[x].write_log(1, [(t, entry) for t in terms])
-    a = Node("a", names, stores["a"])
+    a = Replica("a", names, stores["a"])
     a.timeout()
     for voter in ("b", "c"):
         a.receive({"type": "vote", "term": 4, "source": voter, "dest": "a", "granted": True})
@@ -198,7 +209,7 @@ def test_a_follower_commits_only_what_it_matched() -> None:
     entry = dumps({"id": None, "now": 0.0, "op": ["noop"]})
     store.save_vote(2, None)
     store.write_log(1, [(1, entry), (2, entry), (2, entry)])
-    b = Node("b", names, store)
+    b = Replica("b", names, store)
     b.receive(
         {
             "type": "append_entries",
@@ -208,7 +219,8 @@ def test_a_follower_commits_only_what_it_matched() -> None:
             "prev_log_index": 0,
             "prev_log_term": 0,
             "leader_commit": 3,
-            "entries": [[1, entry]],
+            "entry_terms": [1],
+            "entry_values": [entry],
         }
     )
     assert b.commit_index == 1

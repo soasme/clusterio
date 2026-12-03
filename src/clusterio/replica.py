@@ -1,0 +1,173 @@
+"""A Raft node with its disk and its clock.
+
+``clusterio.raft.Node`` decides and does nothing else. A ``Replica`` gives
+it what the model checker leaves out: it loads the node from the store,
+stores what the node decides before anything the node said is sent,
+delivers messages to the node's actions, and keeps time, calling
+``timeout``, ``heartbeat`` and ``step_down`` when theirs comes.
+"""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Sequence
+from typing import Any
+
+from . import raft
+from .raft import NONE, Message, Node
+from .store import Store
+
+HEARTBEAT = 0.05
+ELECTION = (0.15, 0.3)
+
+
+class Replica:
+    def __init__(self, id: str, members: Sequence[str], store: Store, rng: random.Random | None = None):
+        assert id in members
+        self.store = store
+        self.rng = rng or random.Random()
+        log = store.entries()
+        self.applied: int = store.meta("applied", 0)
+        self.node = Node(
+            id=id,
+            peers=tuple(m for m in members if m != id),
+            term=store.meta("term", 0),
+            voted_for=store.meta("voted_for") or NONE,
+            terms=[t for t, _ in log],
+            values=[v for _, v in log],
+            commit_index=self.applied,  # what it applied was committed
+        )
+        self._stored_vote = (self.node.term, self.node.voted_for)
+        self._stored_terms = list(self.node.terms)
+        self._stored_commit = self.node.commit_index  # entries up to here are stored and never change
+        self.heard: dict[str, float] = {}  # when each peer last answered this leader
+        self.now = 0.0
+        self.election_due = 0.0
+        self.heartbeat_due = 0.0
+
+    # What the node is.
+
+    @property
+    def id(self) -> str:
+        return self.node.id
+
+    @property
+    def term(self) -> int:
+        return self.node.term
+
+    @property
+    def role(self) -> raft.Role:
+        return self.node.role
+
+    @property
+    def leader(self) -> str | None:
+        return self.node.leader or None
+
+    @property
+    def voted_for(self) -> str | None:
+        return self.node.voted_for or None
+
+    @property
+    def commit_index(self) -> int:
+        return self.node.commit_index
+
+    @property
+    def log(self) -> list[tuple[int, str]]:
+        return list(zip(self.node.terms, self.node.values, strict=True))
+
+    def committed(self) -> list[str]:
+        """Entries committed but not applied; the caller applies them and moves ``applied``."""
+        return self.node.values[self.applied : self.node.commit_index]
+
+    # Time.
+
+    def start(self, now: float) -> list[Message]:
+        self.now = now
+        self._reset_election()
+        return self.timeout() if not self.node.peers else []
+
+    def tick(self, now: float) -> list[Message]:
+        self.now = now
+        if self.node.role != "leader":
+            return self.timeout() if now >= self.election_due else []
+        heard = 1 + sum(now - self.heard[p] < ELECTION[1] for p in self.node.peers)
+        if not raft.is_quorum(heard, len(self.node.peers) + 1):
+            self.node.step_down()
+            self._reset_election()
+            return []
+        return self.heartbeat() if now >= self.heartbeat_due else []
+
+    def heartbeat(self) -> list[Message]:
+        """Append-entries to every peer, if this node leads."""
+        return self._step(self.node.heartbeat()) if self.node.role == "leader" else []
+
+    def propose(self, values: list[str]) -> list[Message] | None:
+        """Append values to the log and send them, if this node leads; None if it does not."""
+        if self.node.role != "leader":
+            return None
+        return self._step(self.node.propose(values))
+
+    # Messages.
+
+    def receive(self, m: dict[str, Any]) -> list[Message]:
+        node = self.node
+        kind = m["type"]
+        if kind == "request_vote":
+            out = node.receive_request_vote(m["term"], m["source"], m["last_log_term"], m["last_log_index"])
+            if out[0]["granted"]:
+                self._reset_election()
+        elif kind == "vote":
+            out = node.receive_vote(m["term"], m["source"], m["granted"])
+        elif kind == "append_entries":
+            out = node.receive_append_entries(
+                m["term"],
+                m["source"],
+                m["prev_log_index"],
+                m["prev_log_term"],
+                m["leader_commit"],
+                m["entry_terms"],
+                m["entry_values"],
+            )
+            if m["term"] == node.term and node.leader == m["source"]:
+                self._reset_election()
+        elif kind == "appended":
+            out = node.receive_appended(m["term"], m["source"], m["success"], m["match_index"])
+            if m["term"] == node.term:
+                self.heard[m["source"]] = self.now
+        else:
+            raise ValueError(f"unknown message type {kind!r}")
+        return self._step(out)
+
+    # Helpers.
+
+    def timeout(self) -> list[Message]:
+        """Start an election now."""
+        self._reset_election()
+        return self._step(self.node.timeout())
+
+    def _reset_election(self) -> None:
+        self.election_due = self.now + self.rng.uniform(*ELECTION)
+
+    def _step(self, out: list[Message]) -> list[Message]:
+        """Store what the node decided, then hand over what it sends."""
+        node = self.node
+        if (node.term, node.voted_for) != self._stored_vote:
+            self.store.save_vote(node.term, node.voted_for or None)
+            self._stored_vote = (node.term, node.voted_for)
+        # Entries committed before this step never change; compare the rest. Same index and term, same entry.
+        stored = self._stored_terms
+        k = min(self._stored_commit, len(stored), len(node.terms))
+        while k < len(stored) and k < len(node.terms) and stored[k] == node.terms[k]:
+            k += 1
+        if k < len(stored) or k < len(node.terms):
+            self.store.write_log(k + 1, list(zip(node.terms[k:], node.values[k:], strict=True)))
+            del stored[k:]
+            stored.extend(node.terms[k:])
+        self._stored_commit = node.commit_index
+        if node.role == "leader" and not self.heard.keys() >= set(node.peers):
+            self.heard = {p: self.now for p in node.peers}  # a new leader
+        if node.role != "leader":
+            self.heard = {}
+        if any(m["type"] == "append_entries" for m in out):
+            self.heartbeat_due = self.now + HEARTBEAT
+        return out

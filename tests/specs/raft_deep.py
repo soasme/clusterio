@@ -1,8 +1,8 @@
-"""Larger models of clusterio.spec.RaftSpec: ``make spec-deep``, minutes with 4 workers."""
+"""Larger models of clusterio.raft.RaftSpec: ``make spec-deep``, minutes with 4 workers."""
 
 from temporal_typing import Model
 
-from clusterio.spec import RaftSpec
+from clusterio.raft import RaftSpec
 
 three_servers = Model(
     RaftSpec,

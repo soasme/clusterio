@@ -19,7 +19,7 @@ from typing import Any, ParamSpec, TypeVar
 from . import store
 from .data import Dict, File, List, Lock, Transaction, open_file
 from .net import Transport
-from .raft import Node
+from .replica import Replica
 from .store import Store, dumps
 
 log = logging.getLogger("clusterio")
@@ -169,7 +169,7 @@ class Cluster:
         asyncio.set_event_loop(self._loop)
         try:
             self.store = Store(self.path)
-            self.raft = Node(self.node, sorted(self.peers), self.store)
+            self.raft = Replica(self.node, sorted(self.peers), self.store)
             self.transport: Transport | None = None
             if len(self.peers) > 1:
                 self.transport = Transport(self.node, self.peers, self._deliver)
@@ -205,14 +205,11 @@ class Cluster:
 
     def _farewell(self) -> None:
         """A leader that leaves tells every peer how far the log is committed."""
-        if self.raft.role == "leader":
-            self.raft.waiting.clear()
-            self._send(self.raft.replicate())
+        self._send(self.raft.heartbeat())
 
     def _deliver(self, message: builtins.dict[str, Any]) -> None:
         if message["type"] == "forward":
-            if self.raft.propose([message["entry"]]):
-                self._send(self.raft.replicate())
+            self._send(self.raft.propose([message["entry"]]) or [])
         else:
             self._send(self.raft.receive(message))
         self._apply()
@@ -223,10 +220,10 @@ class Cluster:
 
     def _forward(self, rid: str, entry: str, future: concurrent.futures.Future[Any]) -> None:
         """Send an entry to the leader, or append it if this node leads; try again after RETRY."""
-        appended = self.raft.propose([entry])
-        self._pending[rid] = (entry, future, time.monotonic() + RETRY, self.raft.term if appended else None)
-        if appended:
-            self._send(self.raft.replicate())
+        out = self.raft.propose([entry])
+        self._pending[rid] = (entry, future, time.monotonic() + RETRY, self.raft.term if out is not None else None)
+        if out is not None:
+            self._send(out)
         elif self.raft.leader and self.transport:
             self.transport.send({"type": "forward", "term": self.raft.term, "dest": self.raft.leader, "entry": entry})
 
