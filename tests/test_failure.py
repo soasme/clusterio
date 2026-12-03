@@ -357,3 +357,22 @@ def test_closing_a_node_under_load_ends_every_call_at_once(tmp_path: Path, size:
     assert not any(t.is_alive() for t in threads)
     assert time.monotonic() - started < 5
     assert outcomes["ok"] > 0 and set(outcomes) <= {"ok", "RuntimeError", "Unavailable"}, outcomes
+
+
+def test_a_nodes_data_serves_one_running_node_at_a_time(tmp_path: Path) -> None:
+    import subprocess
+
+    first = Cluster(data=tmp_path)
+    with pytest.raises(RuntimeError, match="in use by a running node"):
+        Cluster(data=tmp_path)
+    other = subprocess.run(
+        [sys.executable, "-c", f"from clusterio import Cluster; Cluster(data={str(tmp_path)!r})"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert other.returncode != 0 and "in use by a running node" in other.stderr
+    first.dict("d")["k"] = 1
+    first.close()
+    with Cluster(data=tmp_path) as again:  # free once the first has closed
+        assert again.dict("d")["k"] == 1

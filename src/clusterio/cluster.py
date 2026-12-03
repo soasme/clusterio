@@ -16,7 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
+from typing import IO, TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 from . import store
 from .coordination import Barrier, Event, Lock, Queue, Semaphore, Set
@@ -76,6 +76,7 @@ class Cluster:
         self.timeout = timeout
         self.data.mkdir(parents=True, exist_ok=True)
         self.path = str(self.data / "clusterio.db")
+        self._lock = _lock_data(self.data)  # released by the node's thread as it ends
 
         self._boot = secrets.token_hex(6)
         self._seq = itertools.count()
@@ -325,6 +326,7 @@ class Cluster:
             if getattr(self, "store", None) is not None:
                 self.store.close()
             self._loop.close()
+            self._lock.close()
             self._started.set_exception(e)
             return
         self._started.set_result(None)
@@ -337,6 +339,7 @@ class Cluster:
             self._loop.run_until_complete(self._loop.shutdown_asyncgens())
             self._loop.close()
             self.store.close()
+            self._lock.close()
 
     async def _tick(self) -> None:
         while True:
@@ -458,6 +461,21 @@ def default() -> Cluster:
             _default = Cluster()
             atexit.register(_default.close)  # leave gracefully: a leader tells its peers what it committed
         return _default
+
+
+def _lock_data(data: Path) -> IO[str]:
+    """Hold ``data`` for this node: two running nodes on one node's data would vote twice in a term."""
+    lock = open(data / "clusterio.lock", "a")  # noqa: SIM115  # held open for the node's life
+    try:
+        import fcntl
+    except ImportError:  # Windows: not locked
+        return lock
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise RuntimeError(f"{data} is in use by a running node: a node's data serves one running node") from None
+    return lock
 
 
 def now() -> float:
