@@ -142,7 +142,7 @@ class Store:
             value = OPS[op](self.conn, *args)
         except (Missing, sqlite3.Error):
             raise  # Not the entry's outcome but this node's: stop rather than diverge.
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # what the entry does, the same on every node; not Ctrl-C
             self.conn.execute("ROLLBACK TO op")
             return Applied(rid, error=(type(e).__module__, type(e).__qualname__, _jsonable(e.args)))
         finally:
@@ -203,7 +203,7 @@ def raise_error(error: tuple[str, str, list[Any]]) -> None:
     cls: Any = importlib.import_module(module)
     for part in qualname.split("."):
         cls = getattr(cls, part, None)
-    if not (isinstance(cls, type) and issubclass(cls, Exception)):
+    if not (isinstance(cls, type) and issubclass(cls, (Exception, SystemExit))):
         raise RuntimeError(f"{module}.{qualname}{tuple(args)!r}")
     raise cls(*args)
 

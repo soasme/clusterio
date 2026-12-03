@@ -357,3 +357,17 @@ def test_a_write_over_the_limit_is_refused(cluster: Cluster, monkeypatch: pytest
     with pytest.raises(ValueError, match="over clusterio's limit"):
         cluster.dict("d")["k"] = "x" * 1000
     assert "k" not in cluster.dict("d")
+
+
+def exits(code: int) -> None:
+    import sys
+
+    clusterio.dict("d")["exiting"] = True
+    sys.exit(code)
+
+
+def test_a_transaction_that_exits_raises_systemexit_to_its_caller_only(cluster: Cluster) -> None:
+    with pytest.raises(SystemExit):
+        cluster.transaction(exits)(3)
+    assert "exiting" not in cluster.dict("d")
+    cluster.dict("d")["after"] = 1  # the node goes on
