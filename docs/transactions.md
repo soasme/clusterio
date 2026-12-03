@@ -49,6 +49,28 @@ A transaction must compute the same thing on every node, so:
 - **It does not wait.** It runs while the log waits for it; keep it short,
   and do I/O outside it.
 
+## Traps
+
+Code that looks deterministic can still differ between nodes:
+
+- **Iterating a `set` or `frozenset` of strings.** Python randomizes string
+  hashes per process, so two nodes iterate the same set in different
+  orders. Sort it first: `for x in sorted(s)`. A `dict` keeps insertion
+  order and is safe, and so is `clusterio.set`, whose order every node
+  shares.
+- **`hash()`, `id()`, `uuid.uuid4()`, `os.getpid()`, `random`.** Each
+  differs per process. Make the value outside and pass it in.
+- **Module-level state.** A global counter or cache in the transaction's
+  module holds what this process did, not what the log did. Keep state in
+  `clusterio.dict` and `clusterio.list`.
+- **Different code on different nodes.** Upgrading a transaction's code
+  while nodes run changes what later entries compute on the upgraded
+  nodes only. Give a changed transaction a new name, and keep the old one
+  until no entry calls it.
+- **Catching exceptions from the environment.** `MemoryError`,
+  `RecursionError` near the limit, or a `KeyError` from a local file can
+  happen on one node and not another. Read only shared state.
+
 ## Patterns
 
 Compare-and-set:
@@ -81,7 +103,8 @@ def incr(name, by=1):
 print(incr("visits"))
 ```
 
-Take one job from a queue, so each job goes to one worker:
+Take one job from a list, so each job goes to one worker, as
+[`clusterio.queue`](coordination.md#queues) does:
 
 ```python
 import clusterio
@@ -115,6 +138,6 @@ print(lease("primary", "host-a", 10))
 ## clusterio.now()
 
 Outside a transaction, `clusterio.now()` is `time.time()`. Inside one, it is
-the time the leader stamped on the entry, so every node that applies the
-entry sees the same time. Use it for expiry, scheduling and timestamps in
+the time the calling node stamped on the entry, so every node that applies
+the entry sees the same time. Use it for expiry, scheduling and timestamps in
 shared state.
