@@ -153,6 +153,8 @@ class Cluster:
         """
         if store.applying() is not None:
             raise RuntimeError("a transaction cannot wait: it would stop the log it waits on")
+        if timeout is not None and timeout != timeout:
+            raise ValueError("Invalid value NaN (not a number)")  # as threading says it
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             self._check_open()

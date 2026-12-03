@@ -60,6 +60,13 @@ def _key(key: object) -> str:
     return key
 
 
+def _name(name: object) -> str:
+    """``name`` if it can name a dict, list or coordination type: a ``str``, so ``5`` and ``"5"`` are not one."""
+    if not isinstance(name, str):
+        raise TypeError(f"a clusterio name is a str, not {type(name).__name__}")
+    return name
+
+
 def _index(index: object) -> int:
     if not isinstance(index, int):
         raise TypeError(f"clusterio.list indices must be integers, not {type(index).__name__}")
@@ -71,7 +78,7 @@ class Dict(MutableMapping[str, Any]):
 
     def __init__(self, cluster: Getter, name: str):
         self._cluster = cluster
-        self.name = name
+        self.name = _name(name)
 
     def __getitem__(self, key: str) -> Any:
         return _read(self._cluster, store.dict_get, self.name, _key(key))
@@ -153,7 +160,7 @@ class List(MutableSequence[Any]):
 
     def __init__(self, cluster: Getter, name: str):
         self._cluster = cluster
-        self.name = name
+        self.name = _name(name)
 
     @overload
     def __getitem__(self, index: int) -> Any: ...

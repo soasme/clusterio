@@ -230,8 +230,7 @@ def test_event_behaves_like_event(cluster: Cluster) -> None:
     shared.set()
     model.set()
     assert shared.wait(0.05) is model.wait(0.05) is True
-    with pytest.raises(ValueError):
-        shared.wait(-1)
+    assert shared.wait(-1) == shared.is_set()  # a negative timeout does not wait, as threading.Event's
 
 
 def test_event_wakes_waiters_on_every_node(nodes: Nodes) -> None:
@@ -493,3 +492,72 @@ def test_a_renewer_stops_when_its_node_closes(tmp_path: Path) -> None:
     c.close()
     renewer.join(2)
     assert not renewer.is_alive() and lock.token is None
+
+
+NAN = float("nan")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c: c.lock("l").acquire(timeout=NAN),
+        lambda c: c.semaphore("s", 1).acquire(timeout=NAN),
+        lambda c: c.event("e").wait(timeout=NAN),
+        lambda c: c.queue("q").get(timeout=NAN),
+        lambda c: c.queue("q", maxsize=1).put(1, timeout=NAN),
+        lambda c: c.barrier("b", 2).wait(timeout=NAN),
+        lambda c: c.wait_for(lambda: False, timeout=NAN),
+    ],
+)
+def test_a_nan_timeout_raises_as_threading_and_queue_raise(cluster: Cluster, call: Any) -> None:
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="NaN"):
+        call(cluster)
+    assert time.monotonic() - started < 1
+
+
+@pytest.mark.parametrize(
+    ("ttl", "error"),
+    [
+        (0, ValueError),
+        (-1, ValueError),
+        (NAN, ValueError),
+        (float("inf"), ValueError),
+        ("5", TypeError),
+        (True, TypeError),
+    ],
+)
+def test_a_ttl_is_a_positive_finite_number_of_seconds(cluster: Cluster, ttl: Any, error: type[Exception]) -> None:
+    with pytest.raises(error):
+        cluster.lock("l", ttl=ttl)
+    with pytest.raises(error):
+        cluster.semaphore("s", 2, ttl=ttl)
+
+
+def test_negative_timeouts_do_what_threading_and_queue_do(cluster: Cluster) -> None:
+    assert threading.Event().wait(-1) is False and cluster.event("e").wait(-1) is False
+    with pytest.raises(ValueError):
+        queue.Queue().get(timeout=-1)
+    with pytest.raises(ValueError):
+        cluster.queue("q").get(timeout=-1)
+    assert cluster.lock("l").acquire(timeout=-1)  # -1 is "no timeout", as for threading.Lock
+    with pytest.raises(ValueError):
+        cluster.lock("m").acquire(timeout=-2)
+
+
+@pytest.mark.parametrize("name", [5, None, b"q", ("t",)])
+def test_names_are_str(cluster: Cluster, name: Any) -> None:
+    for make in (
+        cluster.dict,
+        cluster.list,
+        cluster.lock,
+        cluster.event,
+        cluster.queue,
+        cluster.set,
+        lambda n: cluster.semaphore(n, 1),
+        lambda n: cluster.barrier(n, 2),
+    ):
+        with pytest.raises(TypeError, match="name is a str"):
+            make(name)
+    cluster.dict("5")["k"] = 1  # "5" is a name; 5 never aliased it
+    assert dict(cluster.dict("5")) == {"k": 1}

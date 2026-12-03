@@ -14,6 +14,7 @@ from __future__ import annotations
 import builtins
 import json
 import logging
+import math
 import queue as queue_module
 import secrets
 import threading
@@ -23,7 +24,7 @@ from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
 from . import store
-from .data import Dict, Getter, List, Transaction
+from .data import Dict, Getter, List, Transaction, _name
 
 if TYPE_CHECKING:
     from .cluster import Cluster
@@ -47,6 +48,8 @@ def _now() -> float:
 
 
 def _deadline(timeout: float | None) -> float | None:
+    if timeout is not None and timeout != timeout:
+        raise ValueError("Invalid value NaN (not a number)")  # as threading says it
     if timeout is not None and timeout < 0:
         raise ValueError("timeout must be a non-negative number")
     return None if timeout is None else time.monotonic() + timeout
@@ -115,9 +118,11 @@ class _Leases:
     def __init__(self, cluster: Getter, name: str, value: int, ttl: float):
         if value < 1:
             raise ValueError("semaphore value must be at least 1")
-        if ttl <= 0:
-            raise ValueError("ttl must be positive")
-        self.name = name
+        if isinstance(ttl, bool) or not isinstance(ttl, (int, float)):
+            raise TypeError(f"ttl is a number of seconds, not {type(ttl).__name__}")
+        if not 0 < ttl < math.inf:
+            raise ValueError("ttl must be a positive, finite number of seconds")
+        self.name = _name(name)
         self.value = value
         self.ttl = ttl
         self._cluster = cluster
@@ -304,7 +309,7 @@ class Event:
 
     def __init__(self, cluster: Getter, name: str):
         self._cluster = cluster
-        self.name = name
+        self.name = _name(name)
 
     def is_set(self) -> bool:
         return Dict(self._cluster, self._table).get(self.name, False) is True
@@ -317,7 +322,9 @@ class Event:
 
     def wait(self, timeout: float | None = None) -> bool:
         """Block until the flag is set, as this node sees it; return the flag."""
-        _deadline(timeout)
+        if timeout is not None:
+            _deadline(abs(timeout))  # NaN raises; a negative timeout does not wait, as threading.Event's
+            timeout = max(0.0, timeout)
         return self._cluster().wait_for(self.is_set, timeout)
 
     def __repr__(self) -> str:
@@ -382,7 +389,7 @@ class Barrier:
         if parties < 1:
             raise ValueError("parties must be at least 1")
         self._cluster = cluster
-        self.name = name
+        self.name = _name(name)
         self.parties = parties
         self.timeout = timeout
         self._arrive = Transaction(_arrive, cluster)
@@ -470,7 +477,7 @@ class Queue:
 
     def __init__(self, cluster: Getter, name: str, maxsize: int = 0):
         self._cluster = cluster
-        self.name = name
+        self.name = _name(name)
         self.maxsize = maxsize
         self._items = List(cluster, f"clusterio.queue:{name}")
         self._put = Transaction(_put, cluster)
@@ -562,7 +569,7 @@ class Set(MutableSet[Any]):
 
     def __init__(self, cluster: Getter, name: str):
         self._cluster = cluster
-        self.name = name
+        self.name = _name(name)
         self._elements = Dict(cluster, f"clusterio.set:{name}")
         self._pop = Transaction(_set_pop, cluster)
         self._keep = Transaction(_set_keep, cluster)
