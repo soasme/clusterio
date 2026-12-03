@@ -1,7 +1,9 @@
-"""Plant known Raft bugs in clusterio.spec and check the tests find each: ``make mutants``.
+"""Plant known Raft bugs in clusterio.raft and check the tests find each: ``make mutants``.
 
-``spec.py`` holds the decisions the node runs and the spec checks, so one
-bug breaks both. A mutant the tests miss is a hole in them.
+``raft.py`` holds the decisions the node runs and the model of a cluster
+checks, so one bug in them breaks both; and the node's own bodies, which
+Tanny and the simulation check against the clauses on ``Node``. A mutant the
+tests miss is a hole in them.
 """
 
 from __future__ import annotations
@@ -10,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SPEC = Path(__file__).parent.parent / "src" / "clusterio" / "spec.py"
+SPEC = Path(__file__).parent.parent / "src" / "clusterio" / "raft.py"
 
 MUTANTS = {
     "vote twice in a term": (
@@ -42,6 +44,13 @@ MUTANTS = {
         "return log_length == prev_log_index or my_term_at_next != entry_term",
         "return log_length == prev_log_index",
     ),
+    # In the node's bodies.
+    "forget the vote it gave": ("            self.voted_for = source\n", "            pass\n"),
+    "truncate the terms but not the values": ("                    self.values.pop()\n", ""),
+    "follow a leader of an older term": (
+        "        if term < self.term:\n            return [",
+        "        if term < self.term - 1:\n            return [",
+    ),
 }
 
 
@@ -62,4 +71,8 @@ def main(command: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:] or [sys.executable, "-m", "pytest", "-x", "-q", "tests/test_raft.py"]))
+    # The simulation first, as it is quicker; then Tanny on the node's own models.
+    default = (
+        "uv run pytest -x -q tests/test_raft.py && uv run tanny check --workers 4 --root src tests/specs/node_models.py"
+    )
+    sys.exit(main(sys.argv[1:] or ["sh", "-c", default]))
