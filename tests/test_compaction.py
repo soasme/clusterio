@@ -213,3 +213,57 @@ def test_a_snapshot_that_is_not_one_is_refused_and_changes_nothing(
     assert out == [] and "refused a snapshot" in caplog.text
     assert (b.base_index, b.applied, b.commit_index) == (0, 0, 0) and b.incoming is None
     assert [f for f in __import__("os").listdir(b.directory) if f.startswith("incoming-")] == []
+
+
+@pytest.mark.parametrize("change", ["other columns", "a value missing"])
+def test_a_snapshot_with_other_tables_is_refused_or_fails_whole(tmp_path: Path, change: str) -> None:
+    """Its tables are there, so it looks like a snapshot. One with other columns, as from another version, is
+    refused before anything changes; one whose rows the store cannot take fails midway, after other tables were
+    replaced, and installing is one transaction: none of it stays."""
+    import json
+    import sqlite3
+
+    from clusterio import store
+    from clusterio.store import Store
+
+    def entry(rid: str, *op: object) -> str:
+        return json.dumps({"id": rid, "now": 1, "op": list(op)})
+
+    source = Store(str(tmp_path / "source.db"))
+    source.write_log(1, [(1, entry("s1", "dict_set", "d", "k", "theirs")), (1, entry("s2", "list_extend", "l", [1]))])
+    source.apply(1, [v for _, v in source.entries()])
+    path = str(tmp_path / "snap.db")
+    assert source.export_snapshot(path) == (2, 1)
+    source.close()
+    db = sqlite3.connect(path)
+    if change == "other columns":
+        db.execute("DROP TABLE files")
+        db.execute("CREATE TABLE files (only_one_column)")
+        db.execute("INSERT INTO files VALUES ('x')")
+    else:  # the same columns, but a value the store requires is missing: dicts are replaced before lists fail
+        db.execute("DROP TABLE lists")
+        db.execute("CREATE TABLE lists (name TEXT, pos INTEGER, value TEXT, PRIMARY KEY (name, pos)) WITHOUT ROWID")
+        db.execute("INSERT INTO lists VALUES ('l', 0, NULL)")
+    db.commit()
+    db.close()
+
+    target = Store(str(tmp_path / "target.db"))
+    target.save_vote(1, None)
+    target.write_log(1, [(1, entry("t1", "dict_set", "d", "k", "mine")), (1, entry("t2", "list_extend", "l", [9]))])
+    target.apply(1, [v for _, v in target.entries()])
+    tables = ("dicts", "lists", "files", "requests", "meta", "log")
+
+    def everything() -> list[object]:
+        return [target.conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in tables]  # noqa: S608
+
+    before = everything()
+    if change == "other columns":
+        with pytest.raises(ValueError, match="other columns"):
+            store.snapshot_point(path)
+    else:
+        assert store.snapshot_point(path) == (2, 1)
+    with pytest.raises((ValueError, sqlite3.Error)):
+        target.install_snapshot(path, 2, 1, [])
+    assert everything() == before
+    assert store.dict_get(target.conn, "d", "k") == "mine"
+    target.close()

@@ -36,6 +36,23 @@ CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, data BLOB NOT NULL) WIT
 STATE_TABLES = ("dicts", "lists", "files", "requests")
 
 
+def _columns(conn: sqlite3.Connection, table: str) -> list[tuple[str, str]]:
+    return [(name, kind) for _, name, kind, *_ in conn.execute(f"PRAGMA table_info({table})")]
+
+
+def _schema_columns() -> dict[str, list[tuple[str, str]]]:
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.executescript(SCHEMA)
+        return {t: _columns(conn, t) for t in STATE_TABLES}
+    finally:
+        conn.close()
+
+
+# Each state table's columns, as this version makes them: a snapshot's tables must have the same to replace them.
+STATE_COLUMNS = _schema_columns()
+
+
 def snapshot_point(path: str) -> tuple[int, int]:
     """The index a snapshot file has applied and its entry's term; ``ValueError`` if it is not a snapshot."""
     try:
@@ -46,6 +63,8 @@ def snapshot_point(path: str) -> tuple[int, int]:
         tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         if not {"meta", "log", *STATE_TABLES} <= tables:
             raise ValueError(f"{path} is not a snapshot: it lacks tables")
+        if any(_columns(conn, t) != STATE_COLUMNS[t] for t in STATE_TABLES):
+            raise ValueError(f"{path} is not a snapshot: its tables have other columns")
         meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
         applied, base_index = meta.get("applied", 0), meta.get("base_index", 0)
         if applied == base_index:

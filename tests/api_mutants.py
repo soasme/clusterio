@@ -376,6 +376,18 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         '("now", 0.0)',
         COMPACTION,
     ),
+    "a snapshot of other columns passes for one": (
+        "store.py",
+        "        if any(_columns(conn, t) != STATE_COLUMNS[t] for t in STATE_TABLES):",
+        "        if False:",
+        COMPACTION,
+    ),
+    "a snapshot is installed in steps": (
+        "store.py",
+        "        try:\n            with self._tx():\n                for table in STATE_TABLES:",
+        "        try:\n            if True:\n                for table in STATE_TABLES:",
+        COMPACTION,
+    ),
 }
 
 
