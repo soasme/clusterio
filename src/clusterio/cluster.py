@@ -53,6 +53,15 @@ def parse_peers(text: str) -> dict[str, str]:
     return peers
 
 
+def check_address(name: str, address: str) -> None:
+    """Refuse an address a node could not listen on or be reached at, now rather than as it starts or connects."""
+    if not isinstance(address, str):
+        raise TypeError(f"peer {name!r}: an address is a str, not {type(address).__name__}")
+    host, sep, port = address.rpartition(":")
+    if not sep or not host.strip("[]") or not (port.isascii() and port.isdigit()) or not 1 <= int(port) <= 65535:
+        raise ValueError(f"peer {name!r}: expected host:port, with a port from 1 to 65535, got {address!r}")
+
+
 class Cluster:
     """This process's node of a cluster.
 
@@ -72,6 +81,9 @@ class Cluster:
         self.peers = dict(peers) if peers is not None else parse_peers(env_peers) if env_peers else {self.node: ""}
         if self.node not in self.peers:
             raise ValueError(f"node {self.node!r} is not one of the peers {sorted(self.peers)}")
+        if self.peers != {self.node: ""}:  # but this node alone, as when nothing is configured, has no address
+            for name, address in self.peers.items():
+                check_address(name, address)
         self.data = Path(data or os.environ.get("CLUSTERIO_DATA") or Path(".clusterio") / self.node)
         self.timeout = timeout
         self.data.mkdir(parents=True, exist_ok=True)

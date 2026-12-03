@@ -301,6 +301,21 @@ def test_bad_peers() -> None:
         Cluster(node="z", peers={"a": "127.0.0.1:1"})
 
 
+@pytest.mark.parametrize("address", ["nowhere", ":7000", "h:", "h:0", "h:65536", "h:x", "[]:1", "h:+1", "h:\u0663"])
+def test_an_address_no_node_could_listen_on_is_refused_before_the_node_starts(tmp_path: Path, address: str) -> None:
+    """Else a node of one starts on it unused, and a cluster never elects, its messages to that peer never sent."""
+    for peers in ({"a": address}, {"a": "127.0.0.1:7001", "b": address}):
+        with pytest.raises(ValueError, match=f"peer {next(n for n, a in peers.items() if a == address)!r}"):
+            Cluster(node="a", peers=peers, data=tmp_path)
+    with pytest.raises(TypeError):
+        Cluster(node="a", peers={"a": 7001}, data=tmp_path)  # type: ignore[dict-item]
+    from test_cluster import free_ports
+
+    [port] = free_ports(1)
+    for k, good in enumerate(("127.0.0.1:7002", "[::1]:7002", "host.example:65535")):
+        Cluster(node="a", peers={"a": f"127.0.0.1:{port}", "b": good}, data=tmp_path / str(k)).close()
+
+
 @clusterio.transaction
 def waits() -> None:
     clusterio.wait_for(lambda: True)

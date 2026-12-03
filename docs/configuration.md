@@ -15,7 +15,9 @@ the same way on a laptop and, with three variables set, across three hosts.
 
 A node listens on the address its own entry in `CLUSTERIO_PEERS` gives, so
 that address must be one the host owns and the other nodes can reach.
-Every node must be given the same peers.
+Every node must be given the same peers. Each address is `host:port`, an
+IPv6 host in brackets (`[::1]:7000`), with a port from 1 to 65535; a node
+given another raises `ValueError` before it starts.
 
 ## How many nodes
 

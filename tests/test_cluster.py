@@ -490,3 +490,70 @@ def test_every_node_names_the_same_leader_and_tells_the_time_of_an_entry(nodes: 
     new = nodes.leader()
     assert new != leader
     eventually(lambda: all(c.leader == new for c in nodes.nodes.values()))
+
+
+CLI_CASES = {
+    "no such function": (
+        "app.py",
+        "def other():\n    pass\n",
+        ["apps/app.py:main"],
+        1,
+        "clusterio: app has no function 'main'",
+    ),
+    "a file shadowed by a module": (
+        "json.py",
+        "def main():\n    pass\n",
+        ["apps/json.py"],
+        1,
+        "clusterio: json.py has the name of the module 'json', which is imported instead; rename it",
+    ),
+    "malformed peers": (
+        "app.py",
+        "def main():\n    pass\n",
+        ["apps/app.py", "--node", "a", "--peers", "a=nowhere"],
+        1,
+        "clusterio: peer 'a': expected host:port, with a port from 1 to 65535, got 'nowhere'",
+    ),
+    "an exit status": ("app.py", "def main():\n    return 3\n", ["apps/app.py"], 3, None),
+}
+
+
+@pytest.mark.parametrize("case", CLI_CASES)
+def test_the_cli_says_what_is_wrong_in_one_line(tmp_path: Path, case: str) -> None:
+    filename, source, args, status, message = CLI_CASES[case]
+    (tmp_path / "apps").mkdir()  # not the working directory, which python -m imports from and the clusterio script not
+    (tmp_path / "apps" / filename).write_text(source)
+    done = subprocess.run(
+        [sys.executable, "-m", "clusterio.cli", "run", *args],
+        cwd=tmp_path,
+        env={**os.environ, "CLUSTERIO_DATA": str(tmp_path / "data")},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == status, done.stderr
+    assert "Traceback" not in done.stderr, done.stderr
+    if message is not None:
+        assert done.stderr.strip().splitlines()[-1] == message
+
+
+def test_the_cli_without_an_app_runs_until_interrupted_and_then_closes_its_node(tmp_path: Path) -> None:
+    import signal
+
+    data = tmp_path / "data"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "clusterio.cli", "run", "--data", str(data)],
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stderr is not None
+        assert proc.stderr.readline().startswith("clusterio: node local of local, data in ")
+        proc.send_signal(signal.SIGINT)
+        assert proc.wait(30) == 0
+        assert "Traceback" not in proc.stderr.read()
+    finally:
+        proc.kill()
+        proc.wait()
+    with Cluster(data=data) as c:  # closed, so its data is free
+        assert c.status()["role"] == "leader"
