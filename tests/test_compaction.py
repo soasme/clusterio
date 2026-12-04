@@ -128,6 +128,23 @@ def compacted_leader_and_empty_follower(monkeypatch: pytest.MonkeyPatch) -> tupl
     return a, b
 
 
+def test_compaction_keeps_the_entries_committed_but_not_yet_applied(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The store holds the effects of applied entries only: an entry committed but not applied stays in the log."""
+    from clusterio.store import Store
+
+    monkeypatch.setattr(replica, "COMPACT_AFTER", 5)
+    monkeypatch.setattr(replica, "COMPACT_KEEP", 2)
+    s = Store(":memory:")
+    s.claim("a", {"a": "a:1"}, "test")
+    s.save_vote(1, None)
+    s.write_log(1, [(1, entry(k)) for k in range(1, 61)])
+    s.apply(1, [entry(k) for k in range(1, 11)])
+    a = replica.Replica("a", ["a"], s)
+    a.node.commit_index = 60  # all sixty committed, ten applied: the applier is behind
+    a.compact()
+    assert a.base_index == 8 and a.committed() == [entry(k) for k in range(11, 61)]
+
+
 def chunks_of(a: replica.Replica) -> list[dict]:
     out = a.snapshot_made(a.make_snapshot())
     assert [m["type"] for m in out] == ["snapshot_chunk"]
