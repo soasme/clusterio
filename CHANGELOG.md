@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+* Check that CI lists every model of a cluster, and leaves the node's to the devbox
+* Run the node's models and the mutants on the devbox, not on CI
+* Make the misfire grace test independent of how late a run starts
+* Test that compaction keeps the entries committed but not yet applied
+* Make the schedule tests independent of how late a run starts
+* Answer a member whose address this node has not learned yet
+* Call it ClusterIO in the docs
+* Run the mutants on GitHub Actions, in four shares each
+* Add removing members and followers
+* Add clusterio.schedule: jobs on a schedule, each run once on a node the leader picks
+* Make temporal-typing optional: clusterio has no runtime dependency
+* Add a roadmap: a Helm chart, followers, and removing members
+* Drop the Ecosystem links from the site's navigation
+* Test a leader's batch of values and member changes, and each way a snapshot is refused
+* Refuse a snapshot whose tables have other columns, before the node takes it
+* Test members added at once from two nodes: one is taken, none lost
+* Fuzz a node with entries that change its members, well formed or not
+
 ## 0.3.0
 
 * Compact the log once 10,000 applied entries accumulate, keeping the last 1,000

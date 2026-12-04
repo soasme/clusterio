@@ -1,6 +1,6 @@
 [project]
 name = "clusterio"
-version = "0.3.0"
+version = "0.4.0"
 description = "Build distributed applications with Python's dict, list and open, replicated with Raft on SQLite."
 readme = "README.md"
 authors = [
