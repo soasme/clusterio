@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 from . import store
-from .coordination import Barrier, Event, Lock, Queue, Semaphore, Set
+from .coordination import Barrier, Event, Lock, Queue, Semaphore, Set, _state
 from .data import Dict, File, List, Transaction, open_file
 from .net import Transport, fingerprint
 from .replica import Replica, Snapshot
@@ -41,6 +41,23 @@ MAX_ENTRY = 64 * 2**20  # bytes in one write's entry: it must fit a frame, escap
 
 class Unavailable(TimeoutError):
     """A write was not applied in time: no majority could be reached. It may still be applied later."""
+
+
+FOLLOWERS = "clusterio.followers"  # name -> address: nodes that get the log, and neither vote nor count
+
+
+def _follow(name: str, address: str) -> None:
+    _state(FOLLOWERS)[name] = address
+
+
+def _unfollow(name: str) -> bool:
+    followers = _state(FOLLOWERS)
+    return followers.pop(name, None) is not None
+
+
+def check_name(name: object) -> None:
+    if not isinstance(name, str) or not name or any(c in name for c in ",=") or not name.isprintable():
+        raise ValueError(f"a node's name is a printable str without ',' or '=', not {name!r}")
 
 
 def parse_peers(text: str) -> dict[str, str]:
@@ -220,6 +237,7 @@ class Cluster:
                 "node": self.node,
                 "peers": sorted(self.peers),
                 "members": sorted(r.members),
+                "followers": sorted(n for n in self._followers if n not in r.members),
                 "role": r.role,
                 "term": r.term,
                 "leader": r.leader,
@@ -326,19 +344,59 @@ class Cluster:
         drop it, is never applied, and raises ``Unavailable`` once the time is up. Call it again.
         Adding a member already added, at the same address, does nothing.
         """
-        if not isinstance(name, str) or not name or any(c in name for c in ",=") or not name.isprintable():
-            raise ValueError(f"a member's name is a printable str without ',' or '=', not {name!r}")
+        check_name(name)
         check_address(name, address)
-        if self.transport is None:
-            raise RuntimeError(f"node {self.node} has no address: configure its peers to add members")
-        config = self._on_loop(self.raft.addresses)
-        if not config:
-            raise RuntimeError(f"node {self.node} is not a member yet: add members from a member")
+        config = self._configuration()
         if name in config:
             if config[name] == address:
                 return
             raise ValueError(f"{name!r} is a member already, at {config[name]}")
         self.write("members", {**config, name: address})
+
+    def remove_member(self, name: str) -> None:
+        """Remove the member ``name`` from the cluster, and wait until this node applies the change.
+
+        As adding one, one at a time. A leader that removes itself leads until the change commits, then
+        another is elected. A removed node is sent nothing more, and does not hear it was removed: it stands
+        for election, and no member that hears from a leader takes its elections up. Stop it. To bring it back, start it from new data
+        and add it again. Removing a node that is not a member does
+        nothing; the last member cannot be removed.
+        """
+        check_name(name)
+        config = self._configuration()
+        if name not in config:
+            return
+        if len(config) == 1:
+            raise ValueError(f"{name!r} is the last member: a cluster keeps one")
+        self.write("members", {n: a for n, a in config.items() if n != name})
+
+    def add_follower(self, name: str, address: str) -> None:
+        """Send the log to the node ``name``, at ``address``, which neither votes nor counts in a majority.
+
+        Start it first, as a node that joins (``join=True``). It serves reads of its copy of the data, and
+        forwards writes to the leader, as any node; it never stands for election. ``add_member`` makes it a
+        member; ``remove_follower`` stops sending to it.
+        """
+        check_name(name)
+        check_address(name, address)
+        config = self._configuration()
+        if name in config:
+            raise ValueError(f"{name!r} is a member: a member gets the log already")
+        Transaction(_follow, self._self)(name, address)
+
+    def remove_follower(self, name: str) -> None:
+        """Stop sending the log to the follower ``name``. Removing a node that is not a follower does nothing."""
+        check_name(name)
+        Transaction(_unfollow, self._self)(name)
+
+    def _configuration(self) -> builtins.dict[str, str]:
+        """The members and their addresses, as a change of them starts from; only on a member with an address."""
+        if self.transport is None:
+            raise RuntimeError(f"node {self.node} has no address: configure its peers to change members")
+        config = self._on_loop(self.raft.addresses)
+        if not config:
+            raise RuntimeError(f"node {self.node} is not a member yet: change members from a member")
+        return config
 
     def _on_loop(self, fn: Callable[[], R]) -> R:
         """``fn()``, called on the node's thread, where the node's state changes."""
@@ -399,6 +457,7 @@ class Cluster:
             first = self.store.claim(self.node, self.peers, fingerprint(self.peers), self.join)
             self.raft = Replica(self.node, first, self.store)
             self._members = self.raft.members
+            self._followers: builtins.dict[str, str] = {}
             self.transport: Transport | None = None
             if self.peers != {self.node: ""}:  # a node with an address: it may have peers, or be given some
                 cluster = self.store.meta("cluster")
@@ -407,6 +466,7 @@ class Cluster:
                 self._loop.run_until_complete(self.transport.start())
             self._send(self.raft.start(time.monotonic()))
             self._apply()
+            self._sync_followers()
             ticker = self._loop.create_task(self._tick())
         except BaseException as e:  # release what was taken, so a failed start leaves nothing behind
             transport = getattr(self, "transport", None)
@@ -468,13 +528,14 @@ class Cluster:
         if message.get("type") == "forward":
             entry = message.get("entry")
             source = message.get("source")
-            known = source in self.peers or source in self.raft.members
+            known = source in self.peers or source in self.raft.members or source in self._followers
             if type(entry) is str and known and store.parse_entry(entry) is not None:
                 self._send(self.raft.propose([entry]) or [])
         else:
             leader, applied = self.raft.leader, self.raft.applied
             self._send(self.raft.receive(message))
             if self.raft.applied != applied:  # a snapshot replaced the state: wake whoever waits on it
+                self._sync_followers()
                 self._wake()
             if self.raft.leader is not None and self.raft.leader != leader:
                 # A new leader: send it the writes that had nowhere to go.
@@ -549,12 +610,25 @@ class Cluster:
             self._halted = True
             return
         self.raft.applied += len(entries)
+        self._sync_followers()
         self.raft.compact()
         for result in results:
             pending = self._pending.pop(result.id, None) if result.id else None
             if pending:
                 pending[1].set_result(result)
         self._wake()
+
+    def _sync_followers(self) -> None:
+        """Send the log to the followers the data names, as this node applies them; only a leader sends any."""
+        followers = builtins.dict(store.dict_items(self.store.conn, FOLLOWERS))
+        if followers == self._followers:
+            return
+        self._followers = followers
+        if self.transport:
+            for name, address in followers.items():
+                if name not in self.peers:
+                    self.transport.add(name, address)
+        self._send(self.raft.set_learners(followers))
 
     def _wake(self) -> None:
         with self._changed:

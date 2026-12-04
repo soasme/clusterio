@@ -8,6 +8,7 @@ proves that two majorities still overlap.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -363,3 +364,162 @@ def test_a_leader_appends_a_batch_in_order_and_drops_a_change_too_soon() -> None
     a.receive({"type": "appended", "term": 1, "source": "c", "dest": "a", "success": True, "match_index": 5})
     assert a.commit_index == 5
     assert a.propose([add_e]) is not None and a.members == ("a", "b", "c", "d", "e")
+
+
+# Removing members.
+
+
+def test_a_member_removed_takes_no_part_and_the_rest_commit_without_it(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.leader()
+        gone = next(n for n in "abc" if n != leader)
+        stays = next(n for n in "abc" if n not in (leader, gone))
+        nodes.nodes[stays].remove_member(gone)
+        eventually(lambda: all(nodes.nodes[n].status()["members"] == sorted({leader, stays}) for n in (leader, stays)))
+        # It never hears it was removed, as the leader sends it nothing more: it stands, term after term, and no
+        # member with a leader takes its terms up, so the leader leads on.
+        term = nodes.nodes[leader].raft.term
+        eventually(lambda: nodes.nodes[gone].raft.term > term + 2)
+        assert nodes.nodes[leader].raft.role == "leader" and nodes.nodes[leader].raft.term == term
+        nodes.stop(gone)
+        nodes.nodes[leader].dict("d")["after"] = 1  # two members: both commit it
+        eventually(lambda: nodes.nodes[stays].dict("d").get("after") == 1)
+        nodes.nodes[leader].remove_member(gone)  # not a member: nothing
+        with pytest.raises(ValueError, match="is a member already"):
+            nodes.nodes[leader].add_member(stays, "127.0.0.1:1")
+    finally:
+        nodes.close()
+
+
+def test_a_leader_that_removes_itself_hands_over_once_the_change_commits(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.leader()
+        rest = sorted(n for n in "abc" if n != leader)
+        nodes.nodes[leader].remove_member(leader)
+        eventually(lambda: any(nodes.nodes[n].raft.role == "leader" for n in rest), timeout=10)
+        assert nodes.nodes[leader].raft.role != "leader"
+        nodes.stop(leader)
+        nodes.nodes[rest[0]].dict("d")["after"] = 2
+        eventually(lambda: nodes.nodes[rest[1]].dict("d").get("after") == 2)
+        assert all(nodes.nodes[n].status()["members"] == rest for n in rest)
+    finally:
+        nodes.close()
+
+
+def test_a_removed_member_comes_back_from_new_data_added_again(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        nodes.leader()
+        address = nodes.peers["c"]
+        nodes.nodes["a"].remove_member("c")
+        eventually(lambda: nodes.nodes["b"].status()["members"] == ["a", "b"])
+        nodes.stop("c")
+        nodes.nodes["a"].dict("d")["while away"] = 1
+        back = nodes.nodes["c"] = Cluster(node="c", peers=nodes.peers, data=tmp_path / "c-again", join=True)
+        nodes.nodes["a"].add_member("c", address)
+        eventually(lambda: back.dict("d").get("while away") == 1)
+        eventually(lambda: all(n.status()["members"] == ["a", "b", "c"] for n in nodes.nodes.values()))
+    finally:
+        nodes.close()
+
+
+def test_the_last_member_cannot_be_removed(tmp_path: Path) -> None:
+    [port] = free_ports(1)
+    node = Cluster(node="a", peers={"a": f"127.0.0.1:{port}"}, data=tmp_path / "a")
+    try:
+        eventually(lambda: node.raft.role == "leader")
+        with pytest.raises(ValueError, match="last member"):
+            node.remove_member("a")
+    finally:
+        node.close()
+
+
+def test_a_node_drops_a_vote_request_from_a_server_not_a_member() -> None:
+    """A removed server that never heard so stands with ever higher terms: no member with a leader takes them up."""
+    node = raft.Node(id="a", members=("a", "b"), term=3, leader="b")
+    assert node.receive_request_vote(9, "c", 5, 5) == [] and node.term == 3
+    [vote] = node.receive_request_vote(4, "b", 0, 0)
+    assert vote["granted"] and node.term == 4
+    # With no leader known, it takes one: a node that joins knows no members, and a member may be new to it.
+    [vote] = raft.Node(id="d", members=()).receive_request_vote(1, "a", 0, 0)
+    assert vote["granted"]
+    # Nor does a node that joins, which knows no members, though it heard of a leader: it never stands, so it
+    # would never forget it, and the cluster may need its vote.
+    [vote] = raft.Node(id="d", members=(), term=1, leader="b").receive_request_vote(2, "a", 0, 0)
+    assert vote["granted"]
+
+
+def test_a_leader_that_removed_itself_stands_until_the_change_commits() -> None:
+    """Of two, "a" removes itself and stops leading before "b" has the change. "b" still needs a's vote, which a
+    gives no candidate with a shorter log: so a stands, and wins on b's vote alone, the only one that counts."""
+    a = raft.Node(id="a", members=("a", "b"))
+    [request] = a.timeout()
+    [vote] = raft.Node(id="b", members=("a", "b")).receive_request_vote(1, "a", 0, 0)
+    a.receive_vote(vote["term"], "b", vote["granted"])
+    a.receive_appended(1, "b", True, 1)
+    a.change_members("removes a", ("b",))
+    a.step_down()
+    assert a.commit_index == 1 and a.config == ("b",)
+    [request] = a.timeout()
+    assert request["dest"] == "b" and a.role == "candidate"
+    a.receive_vote(2, "b", True)
+    assert a.role == "leader"  # a leader not a member, whose change is yet to commit
+    a.receive_appended(2, "b", True, 3)
+    assert a.commit_index == 3 and a.role == "follower"  # committed: it leads no more, and stands no more
+    assert not raft.may_stand(a.id, a.members, a.base_index, a.base_config, a.configs, a.commit_index)
+
+
+# Followers.
+
+
+def test_a_follower_gets_the_log_forwards_writes_and_never_counts(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        nodes.leader()
+        [port] = free_ports(1)
+        f = join(nodes, "f", f"127.0.0.1:{port}")
+        nodes.nodes["b"].dict("d")["before"] = 1
+        nodes.nodes["a"].add_follower("f", f"127.0.0.1:{port}")
+        eventually(lambda: f.dict("d").get("before") == 1)
+        f.dict("d")["from the follower"] = 2  # forwarded to the leader, as from any node
+        eventually(lambda: nodes.nodes["c"].dict("d").get("from the follower") == 2)
+        assert all(nodes.nodes[n].status()["members"] == ["a", "b", "c"] for n in "abc")
+        assert "f" not in f.status()["members"]
+        assert nodes.nodes["a"].status()["followers"] == ["f"]
+        # With two of the three members gone, the follower and the last member are no majority.
+        leader = nodes.leader()
+        for name in [n for n in "abc" if n != leader]:
+            nodes.stop(name)
+        with pytest.raises(Unavailable):
+            nodes.nodes[leader].dict("d")["no majority"] = 3
+        assert f.raft.role == "follower"  # it never stands
+    finally:
+        nodes.close()
+
+
+def test_a_follower_made_a_member_counts_and_one_removed_gets_no_more(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        nodes.leader()
+        ports = free_ports(2)
+        f = join(nodes, "f", f"127.0.0.1:{ports[0]}")
+        g = join(nodes, "g", f"127.0.0.1:{ports[1]}")
+        nodes.nodes["a"].add_follower("f", f"127.0.0.1:{ports[0]}")
+        nodes.nodes["a"].add_follower("g", f"127.0.0.1:{ports[1]}")
+        nodes.nodes["a"].dict("d")["k"] = 1
+        eventually(lambda: f.dict("d").get("k") == 1 and g.dict("d").get("k") == 1)
+        nodes.nodes["a"].add_member("f", f"127.0.0.1:{ports[0]}")
+        eventually(lambda: nodes.nodes["b"].status()["members"] == ["a", "b", "c", "f"])
+        assert nodes.nodes["b"].status()["followers"] == ["g"]
+        nodes.nodes["a"].remove_follower("g")
+        eventually(lambda: nodes.nodes["b"].status()["followers"] == [])
+        nodes.nodes["a"].dict("d")["after"] = 2
+        eventually(lambda: f.dict("d").get("after") == 2)
+        time.sleep(0.5)
+        assert g.dict("d").get("after") is None  # sent nothing more
+        with pytest.raises(ValueError, match="is a member"):
+            nodes.nodes["a"].add_follower("f", f"127.0.0.1:{ports[0]}")
+    finally:
+        nodes.close()

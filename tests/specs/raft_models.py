@@ -32,3 +32,27 @@ growing = Model(
     ),
     check_deadlock=False,
 )
+
+# Removing members: three servers, of which the leader may remove any, itself too, one at a time. A leader that
+# removed itself counts the others only.
+shrinking = Model(
+    RaftSpec,
+    constants={"n": 3, "first": 3, "values": frozenset({1})},
+    domains={int: range(0, 8)},
+    state_constraint=lambda s: (
+        all(s.current_term[i] <= 2 and len(s.log[i]) <= 3 for i in (1, 2, 3)) and len(s.network) <= 6
+    ),
+    check_deadlock=False,
+)
+
+# Of two, a leader removes itself, then stands again while the change is uncommitted, and leads on the other's vote
+# alone: past what the bounds above reach, as it takes eight messages.
+removing_the_leader = Model(
+    RaftSpec,
+    constants={"n": 2, "first": 2, "values": frozenset({1})},
+    domains={int: range(0, 8)},
+    state_constraint=lambda s: (
+        all(s.current_term[i] <= 2 and len(s.log[i]) <= 3 for i in (1, 2)) and len(s.network) <= 8
+    ),
+    check_deadlock=False,
+)

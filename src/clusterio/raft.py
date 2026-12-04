@@ -128,7 +128,8 @@ def term_of(terms: list[int], index: int) -> int:
 #
 # Some entries are configurations: the members of the cluster from that entry on. ``configs`` holds, for each
 # entry, the members it names, or ``()`` if it names none. A node uses the newest configuration in its log,
-# committed or not, and a leader adds one member at a time (Ongaro's dissertation, §4.1-4.2).
+# committed or not, and a leader adds or removes one member at a time (Ongaro's dissertation, §4.1-4.2).
+# Learners are not members: a leader sends them the log, and counts neither their votes nor their entries.
 
 
 def configuration(members: Members, base_config: Members, configs: Configs) -> Members:
@@ -151,6 +152,31 @@ def others(id: str, config: Members) -> Members:
 def adds_one(config: Members, new: Members) -> bool:
     """Whether ``new`` is ``config`` and one more member."""
     return len(new) == len(config) + 1 and all(m in new for m in config)
+
+
+def changes_one(config: Members, new: Members) -> bool:
+    """Whether ``new`` is ``config`` with one member more, or one fewer and some left."""
+    return adds_one(config, new) or (len(new) > 0 and adds_one(new, config))
+
+
+def may_stand(
+    id: str, members: Members, base_index: int, base_config: Members, configs: Configs, commit_index: int
+) -> bool:
+    """Whether a server may stand for election: a member of its newest configuration, or of its newest committed
+    one. A leader that removed itself may be needed until the change commits (Ongaro's dissertation, §4.2.2)."""
+    return id in configuration(members, base_config, configs) or id in configuration(
+        members, base_config, configs[: commit_index - base_index]
+    )
+
+
+def targets(id: str, config: Members, learners: Members) -> Members:
+    """The servers a leader sends the log to: the other members, and the learners, who never count."""
+    return others(id, config) + tuple(p for p in learners if p not in config and p != id)
+
+
+def acks(id: str, config: Members, last: int, match_index: dict[str, int]) -> list[int]:
+    """Each member's highest matching index, as a leader counts them: its own only if it is a member itself."""
+    return ([last] if id in config else []) + [match_index[p] for p in others(id, config)]
 
 
 def changes_settled(
@@ -282,12 +308,16 @@ def snapshot_agrees(
         lambda s: implies(s.role != "follower", s.voted_for == s.id and s.id in s.votes)
     ),
     leaders_lead=Invariant(lambda s: (s.role == "leader") == (s.leader == s.id)),
-    # Only a member stands for election, and a leader only adds members: it stays one.
+    # Only a member stands for election.
     config_is_the_newest=Invariant(
         lambda s: current(s.members, s.config) == configuration(s.members, s.base_config, s.configs)
     ),
     candidates_are_members=Invariant(
-        lambda s: implies(s.role != "follower", s.id in configuration(s.members, s.base_config, s.configs))
+        lambda s: implies(
+            s.role == "candidate",
+            s.id in configuration(s.members, s.base_config, s.configs)
+            or s.id in configuration(s.members, s.base_config, s.configs[: s.commit_index - s.base_index]),
+        )
     ),
     leaders_track_peers=Invariant(
         lambda s: implies(
@@ -298,8 +328,15 @@ def snapshot_agrees(
                 and p in s.told
                 and 0 <= s.match_index[p] < s.next_index[p] <= s.base_index + len(s.terms) + 1
                 and s.told[p] <= s.commit_index
-                for p in others(s.id, configuration(s.members, s.base_config, s.configs))
+                for p in targets(s.id, configuration(s.members, s.base_config, s.configs), s.learners)
             ),
+        )
+    ),
+    # A leader that removed itself leads only until the change commits.
+    leaders_are_members_or_removing_themselves=Invariant(
+        lambda s: implies(
+            s.role == "leader" and s.id not in configuration(s.members, s.base_config, s.configs),
+            any(len(c) > 0 for c in s.configs[s.commit_index - s.base_index :]),
         )
     ),
     # What holds of every step.
@@ -324,16 +361,22 @@ def snapshot_agrees(
             > len(current(prime(s.members), prime(s.config))),
         )
     ),
-    # A leader's configuration changes only by one member more, and only once its last change is committed.
-    leaders_add_one_member_at_a_time=ActionInvariant(
+    # A leader's configuration changes only by one member more or one fewer, once its last change is committed.
+    leaders_change_one_member_at_a_time=ActionInvariant(
         lambda s: implies(
             s.role == "leader"
             and prime(s.role) == "leader"
             and configuration(prime(s.members), prime(s.base_config), prime(s.configs))
             != configuration(s.members, s.base_config, s.configs),
-            adds_one(
-                configuration(s.members, s.base_config, s.configs),
-                configuration(prime(s.members), prime(s.base_config), prime(s.configs)),
+            (
+                adds_one(
+                    configuration(s.members, s.base_config, s.configs),
+                    configuration(prime(s.members), prime(s.base_config), prime(s.configs)),
+                )
+                or adds_one(
+                    configuration(prime(s.members), prime(s.base_config), prime(s.configs)),
+                    configuration(s.members, s.base_config, s.configs),
+                )
             )
             # changes_settled, said again: a clause that called it would agree with any bug in it.
             and all(len(c) == 0 for c in s.configs[s.commit_index - s.base_index :])
@@ -344,6 +387,22 @@ def snapshot_agrees(
         lambda s: implies(
             s.role == "leader" and prime(s.role) == "leader" and prime(s.term) == s.term,
             same_entries(s.base_index, s.terms, s.values, prime(s.base_index), prime(s.terms), prime(s.values)),
+        )
+    ),
+    # A leader commits only what a majority of its configuration holds: itself, if it is a member, and those whose
+    # match index is past it. Learners never count.
+    leaders_commit_what_a_majority_of_members_holds=ActionInvariant(
+        lambda s: implies(
+            s.role == "leader" and prime(s.term) == s.term and prime(s.commit_index) > s.commit_index,
+            2
+            * len(
+                [
+                    p
+                    for p in configuration(prime(s.members), prime(s.base_config), prime(s.configs))
+                    if p == s.id or prime(s.match_index)[p] >= prime(s.commit_index)
+                ]
+            )
+            > len(configuration(prime(s.members), prime(s.base_config), prime(s.configs))),
         )
     ),
     leaders_commit_by_count_only_their_own_term=ActionInvariant(
@@ -379,6 +438,7 @@ class Node:
     values: State[list[str]] = field(default_factory=list)
     configs: State[Configs] = field(default_factory=list)
     config: State[Members] = ()  # the newest configuration in the log or the snapshot, kept: () if none
+    learners: State[Members] = ()  # servers a leader sends the log to that are not members: followers
     commit_index: State[int] = 0
     role: State[Role] = "follower"
     leader: State[str] = NONE
@@ -392,24 +452,52 @@ class Node:
         self,
     ) -> Annotated[
         list[Message],
-        Requires(lambda s: s.role != "leader" and s.id in configuration(s.members, s.base_config, s.configs)),
+        Requires(
+            lambda s: (
+                s.role != "leader"
+                and may_stand(s.id, s.members, s.base_index, s.base_config, s.configs, s.commit_index)
+            )
+        ),
         Action(lambda s: prime(s.term) == s.term + 1 and prime(s.voted_for) == s.id),
     ]:
-        """Start an election: a member, follower or candidate, that heard from no leader in time."""
-        peers = others(self.id, current(self.members, self.config))
+        """Start an election: a member, follower or candidate, that heard from no leader in time.
+
+        A server that removed itself, the change not yet committed, stands too: only the members' votes count.
+        """
+        config = current(self.members, self.config)
+        peers = others(self.id, config)
         self.term += 1
         self.role = "candidate"
         self.voted_for = self.id
         self.votes = frozenset({self.id})
         self.leader = NONE
-        if is_quorum(1, len(peers) + 1):  # alone: lead at once
+        if self.id in config and is_quorum(1, len(config)):  # alone: lead at once
             self.role = "leader"
             self.leader = self.id
             self.terms.append(self.term)
             self.values.append(NOOP)
             self.configs.append(())
             self.commit_index = self.base_index + len(self.terms)
-            return []
+            sent = targets(self.id, current(self.members, self.config), self.learners)
+            self.next_index = {p: self.base_index + len(self.terms) for p in sent}
+            self.match_index = {p: 0 for p in sent}
+            self.waiting = frozenset(sent)
+            self.told = {p: self.commit_index for p in sent}
+            return [
+                append_entries(
+                    self.term,
+                    self.id,
+                    p,
+                    self.next_index[p],
+                    self.base_index,
+                    self.base_term,
+                    self.terms,
+                    self.values,
+                    self.configs,
+                    self.commit_index,
+                )
+                for p in sent
+            ]
         last = self.base_index + len(self.terms)
         return [
             {
@@ -431,17 +519,17 @@ class Node:
         Action(lambda s, values: prime(s.values) == s.values + values),
     ]:
         """Append client values to a leader's log, and send them to the peers not waiting on an answer."""
-        peers = others(self.id, current(self.members, self.config))
+        config = current(self.members, self.config)
         for v in values:
             self.terms.append(self.term)
             self.values.append(v)
             self.configs.append(())
         last = self.base_index + len(self.terms)
-        agreed = agreed_index([last] + [self.match_index[p] for p in peers])
+        agreed = agreed_index(acks(self.id, config, last, self.match_index))
         self.commit_index = new_commit_index(
             agreed, term_at(self.base_index, self.base_term, self.terms, agreed), self.term, self.commit_index
         )
-        ready = [p for p in peers if p not in self.waiting]
+        ready = [p for p in targets(self.id, config, self.learners) if p not in self.waiting]
         self.waiting = self.waiting | frozenset(ready)
         for p in ready:
             self.told[p] = self.commit_index
@@ -463,7 +551,7 @@ class Node:
 
     def heartbeat(self) -> Annotated[list[Message], Requires(lambda s: s.role == "leader"), Action()]:
         """Send every peer append-entries, answered or not: a leader's heartbeat."""
-        peers = others(self.id, current(self.members, self.config))
+        peers = targets(self.id, current(self.members, self.config), self.learners)
         self.waiting = frozenset(peers)
         self.told = {p: self.commit_index for p in peers}
         return [
@@ -489,14 +577,44 @@ class Node:
         self.role = "follower"
         self.leader = NONE
 
-    def add_member(
+    def set_learners(
+        self, learners: Members
+    ) -> Annotated[list[Message], Requires(lambda s, learners: s.id not in learners), Action()]:
+        """Send the log to ``learners`` too, if this node leads: followers, which never count. The state machine
+        names them, and every node sets them as it applies them; only a leader sends them anything."""
+        self.learners = learners
+        if self.role != "leader":
+            return []
+        new = [p for p in targets(self.id, current(self.members, self.config), learners) if p not in self.next_index]
+        for p in new:
+            self.next_index[p] = self.base_index + len(self.terms) + 1
+            self.match_index[p] = 0
+            self.told[p] = self.commit_index
+        self.waiting = self.waiting | frozenset(new)
+        return [
+            append_entries(
+                self.term,
+                self.id,
+                p,
+                self.next_index[p],
+                self.base_index,
+                self.base_term,
+                self.terms,
+                self.values,
+                self.configs,
+                self.commit_index,
+            )
+            for p in new
+        ]
+
+    def change_members(
         self, value: str, config: Members
     ) -> Annotated[
         list[Message],
         Requires(
             lambda s, value, config: (
                 s.role == "leader"
-                and adds_one(configuration(s.members, s.base_config, s.configs), config)
+                and changes_one(configuration(s.members, s.base_config, s.configs), config)
                 and changes_settled(s.base_index, s.base_term, s.terms, s.configs, s.commit_index, s.term)
             )
         ),
@@ -504,16 +622,18 @@ class Node:
             lambda s, value, config: configuration(prime(s.members), prime(s.base_config), prime(s.configs)) == config
         ),
     ]:
-        """Append the configuration ``config``, this one's and a member more, as ``value``; it counts at once.
+        """Append the configuration ``config``, this one's with a member more or one fewer, as ``value``; it counts
+        at once.
 
-        The new member starts with nothing: the leader sends it entries, or its snapshot, from the start.
+        A new member starts with nothing: the leader sends it entries, or its snapshot, from the start. A leader
+        that removes itself leads on, counting the others only, until the change commits.
         """
         self.terms.append(self.term)
         self.values.append(value)
         self.configs.append(config)
         self.config = config
         last = self.base_index + len(self.terms)
-        peers = others(self.id, config)
+        peers = targets(self.id, config, self.learners)
         for p in peers:
             if p not in self.next_index:
                 self.next_index[p] = last
@@ -568,8 +688,15 @@ class Node:
         list[Message],
         Requires(lambda s, term, source, last_log_term, last_log_index: source != s.id),
         Action(),
-        Ensures(lambda s, term, source, last_log_term, last_log_index, result: len(result) == 1),
+        Ensures(lambda s, term, source, last_log_term, last_log_index, result: len(result) <= 1),
     ]:
+        config = current(self.members, self.config)
+        if len(config) > 0 and source not in config and self.leader != NONE:
+            # A server removed, that has not heard so, would disrupt a cluster that has a leader with its terms:
+            # drop it, as Raft lets any message be dropped (Ongaro's dissertation, §4.2.3). With no leader known,
+            # take it, as the node may be yet to hear of the member that asks; and with no configuration known, as
+            # a node that joins never stands, so never forgets the leader it heard of.
+            return []
         if term > self.term:
             self.term = term
             self.role = "follower"
@@ -598,7 +725,7 @@ class Node:
         config = current(self.members, self.config)
         if not is_quorum(len({v for v in self.votes if v in config}), len(config)):
             return []  # a vote counts only from a member of the configuration
-        peers = others(self.id, config)
+        peers = targets(self.id, config, self.learners)
         # Become leader, and append a no-op of this term to commit the earlier terms' entries.
         self.role = "leader"
         self.leader = self.id
@@ -801,7 +928,8 @@ class Node:
             self.role = "follower"
             self.voted_for = NONE
             self.leader = NONE
-        peers = others(self.id, current(self.members, self.config))
+        config = current(self.members, self.config)
+        peers = targets(self.id, config, self.learners)
         if term != self.term or self.role != "leader" or source not in peers:
             return []
         self.waiting = self.waiting - {source}
@@ -810,7 +938,7 @@ class Node:
             self.next_index[source] = match_index + 1
             self.match_index[source] = match_index
             committed = self.commit_index
-            agreed = agreed_index([last] + [self.match_index[p] for p in peers])
+            agreed = agreed_index(acks(self.id, config, last, self.match_index))
             self.commit_index = new_commit_index(
                 agreed, term_at(self.base_index, self.base_term, self.terms, agreed), self.term, self.commit_index
             )
@@ -819,6 +947,12 @@ class Node:
                 self.waiting = self.waiting | frozenset(ready)
                 for p in ready:
                     self.told[p] = self.commit_index
+                if self.id not in config and all(
+                    len(c) == 0 for c in self.configs[self.commit_index - self.base_index :]
+                ):
+                    # It removed itself, and the change is committed: it leads no more (§4.2.2).
+                    self.role = "follower"
+                    self.leader = NONE
                 return [
                     append_entries(
                         self.term,
@@ -874,8 +1008,9 @@ class Node:
 #     (APPENDED,       term, source, dest, success, match_index)
 #     (SNAPSHOT,       term, source, dest, last_index, last_term, *entries)
 #
-# The first configuration is servers ``1..first``; an entry whose value is ``ADD + j`` adds server ``j``. A
-# server uses the newest configuration in its log, committed or not, as the node does.
+# The first configuration is servers ``1..first``; an entry whose value is ``ADD + j`` adds server ``j``, and
+# one whose value is ``REMOVE + j`` removes it, never to come back. A server uses the newest configuration in
+# its log, committed or not, as the node does.
 #
 # A snapshot carries the entries it is the state of, up to ``last_index``,
 # flattened: the model keeps whole logs, so that the properties can speak of
@@ -891,6 +1026,7 @@ APPEND_ENTRIES = 3
 APPENDED = 4
 SNAPSHOT = 5
 ADD = 100  # an entry's value above it adds a server; client values are below it
+REMOVE = 200  # an entry's value above it removes a server
 
 ModelLog = tuple[tuple[int, ...], ...]
 Packet = tuple[int, ...]
@@ -914,8 +1050,14 @@ def is_prefix(prefix: ModelLog, log: ModelLog) -> bool:
 
 
 def model_config(first: int, log: ModelLog) -> frozenset[int]:
-    """The servers of the newest configuration in ``log``: the first, and each one an entry added."""
-    return frozenset(range(1, first + 1)) | frozenset(e[1] - ADD for e in log if e[1] > ADD)
+    """The servers of the newest configuration in ``log``: the first, and each one an entry added, but those
+    one removed; a server removed is never added again, so the order of the entries does not matter."""
+    added = frozenset(e[1] - ADD for e in log if ADD < e[1] < REMOVE)
+    return (frozenset(range(1, first + 1)) | added) - model_removed(log)
+
+
+def model_removed(log: ModelLog) -> frozenset[int]:
+    return frozenset(e[1] - REMOVE for e in log if e[1] > REMOVE)
 
 
 def model_changes_settled(log: ModelLog, commit_index: int, term: int) -> bool:
@@ -1040,7 +1182,13 @@ class RaftSpec(Protocol):
         self, i: int
     ) -> Annotated[
         None,
-        Requires(lambda s, i: i in servers(s.n) and i in model_config(s.first, s.log[i]) and s.role[i] != "leader"),
+        Requires(
+            lambda s, i: (
+                i in servers(s.n)
+                and s.role[i] != "leader"
+                and (i in model_config(s.first, s.log[i]) or i in model_config(s.first, s.log[i][: s.commit_index[i]]))
+            )
+        ),
         Action(
             lambda s, i: (
                 prime(s.current_term) == {**s.current_term, i: s.current_term[i] + 1}
@@ -1107,10 +1255,27 @@ class RaftSpec(Protocol):
                 and j in servers(s.n)
                 and s.role[i] == "leader"
                 and j not in model_config(s.first, s.log[i])
+                and j not in model_removed(s.log[i])
                 and model_changes_settled(s.log[i], s.commit_index[i], s.current_term[i])
             )
         ),
         Action(lambda s, i, j: prime(s.log) == {**s.log, i: (*s.log[i], (s.current_term[i], ADD + j))}),
+    ]: ...
+
+    def remove_member(
+        self, i: int, j: int
+    ) -> Annotated[
+        None,
+        Requires(
+            lambda s, i, j: (
+                i in servers(s.n)
+                and j in model_config(s.first, s.log[i])
+                and len(model_config(s.first, s.log[i])) > 1
+                and s.role[i] == "leader"
+                and model_changes_settled(s.log[i], s.commit_index[i], s.current_term[i])
+            )
+        ),
+        Action(lambda s, i, j: prime(s.log) == {**s.log, i: (*s.log[i], (s.current_term[i], REMOVE + j))}),
     ]: ...
 
     def send_append_entries(
@@ -1195,6 +1360,8 @@ class RaftSpec(Protocol):
         self, k: int
     ) -> Annotated[
         None,
+        # The node drops a request from a server not a member while it knows a leader: here, as the network may
+        # lose any message, every request may be taken.
         Requires(lambda s, k: k < len(s.network) and s.network[k][0] == REQUEST_VOTE),
         Action(
             lambda s, k: (

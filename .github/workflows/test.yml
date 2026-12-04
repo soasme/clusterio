@@ -35,11 +35,15 @@ jobs:
           - tests/specs/node_models.py::of_three
           - tests/specs/node_models.py::of_two_compacting
           - tests/specs/node_models.py::leading_an_addition
+          - tests/specs/node_models.py::leading_a_removal
+          - tests/specs/node_models.py::leading_a_learner
           - tests/specs/node_models.py::following_an_addition
           - tests/specs/node_models.py::joining
           - tests/specs/node_models.py::alone
           - tests/specs/raft_models.py::two_servers
           - tests/specs/raft_models.py::growing
+          - tests/specs/raft_models.py::shrinking
+          - tests/specs/raft_models.py::removing_the_leader
     runs-on: ubuntu-latest
     timeout-minutes: 350 # a node model of the members code takes over an hour
     steps:

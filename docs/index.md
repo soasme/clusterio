@@ -59,4 +59,4 @@ imports clusterio is a node.
 - [Examples](examples.md): a key-value server, a work queue and a cron scheduler.
 - [Consistency](consistency.md): what clusterio guarantees, and what it does not.
 
-> **Note** clusterio is alpha: the API may change before 1.0. Membership is fixed, the log is not compacted, and traffic between nodes is neither authenticated nor encrypted, so run it on a network you trust.
+> **Note** ClusterIO is alpha: the API may change before 1.0, and traffic between nodes is neither authenticated nor encrypted, so run it on a network you trust.

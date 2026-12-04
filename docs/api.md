@@ -135,11 +135,28 @@ time. Adding a member already added, at the same address, does nothing; at
 another, raises `ValueError`. Raises `Unavailable` as a write does. See
 [Adding members](configuration.md#adding-members).
 
+### clusterio.remove_member(name)
+
+Remove the member `name` from the cluster, and wait until this node applies
+the change. Members are removed one at a time; a leader that removes itself
+steps down once the change commits. Removing a node that is not a member
+does nothing; removing the last raises `ValueError`. See
+[Removing members](configuration.md#removing-members).
+
+### clusterio.add_follower(name, address), clusterio.remove_follower(name)
+
+Send the log to the node `name`, at `address`, which serves reads and
+forwards writes but neither votes nor counts in a majority; or stop sending
+it. Start the follower first, with `CLUSTERIO_JOIN=1`. Adding a member as a
+follower raises `ValueError`; removing a node that is not a follower does
+nothing. See [Followers](configuration.md#followers).
+
 ### clusterio.status()
 
 What this node knows of itself and the cluster, as a dict: `node`, `peers`
 (as configured), `members` (the cluster's members as of this node's log;
-empty on a node yet to join),
+empty on a node yet to join), `followers` (the nodes that get the log and do
+not count),
 `role` (`leader`, `candidate` or `follower`), `term`, `leader`,
 `commit_index`, `applied`, `log_length` (the index of the last entry),
 `snapshot_index` (the last entry compacted away), `heard` (on a leader, the seconds

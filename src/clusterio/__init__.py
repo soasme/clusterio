@@ -37,6 +37,7 @@ __all__ = [
     "Set",
     "Transaction",
     "Unavailable",
+    "add_follower",
     "add_member",
     "barrier",
     "dict",
@@ -48,6 +49,8 @@ __all__ = [
     "open",
     "queue",
     "remove",
+    "remove_follower",
+    "remove_member",
     "schedule",
     "semaphore",
     "set",
@@ -124,6 +127,21 @@ def set(name: str) -> Set:
 def add_member(name: str, address: str) -> None:
     """Add the node ``name``, at ``address``, to the cluster. See ``Cluster.add_member``."""
     default().add_member(name, address)
+
+
+def remove_member(name: str) -> None:
+    """Remove the member ``name`` from the cluster. See ``Cluster.remove_member``."""
+    default().remove_member(name)
+
+
+def add_follower(name: str, address: str) -> None:
+    """Send the log to the node ``name``, which neither votes nor counts. See ``Cluster.add_follower``."""
+    default().add_follower(name, address)
+
+
+def remove_follower(name: str) -> None:
+    """Stop sending the log to the follower ``name``. See ``Cluster.remove_follower``."""
+    default().remove_follower(name)
 
 
 def status() -> builtins.dict[str, Any]:

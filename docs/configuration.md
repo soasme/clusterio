@@ -93,7 +93,43 @@ node can still move.
 
 A four-node cluster needs three nodes for a majority. Add a member while the
 cluster is healthy: until the new node has caught up, it counts in the
-majority without holding the log. Removing members is not supported yet.
+majority without holding the log. To bring a new node up to date before it
+counts, add it as a [follower](#followers) first.
+
+## Removing members
+
+Members are removed one at a time too, on any member:
+
+```py
+clusterio.remove_member("d")
+```
+
+The remaining members count from the moment the leader appends the change.
+A leader that removes itself leads until the change commits, counting the
+others only, then steps down, and one of the others is elected. The removed
+node is sent nothing more, so it never hears that it was removed: it stands
+for election, and members that hear from a leader ignore it. Stop it. To
+bring it back, start it from new data, with `CLUSTERIO_JOIN=1`, and add it
+again. Removing a node that is not a member does nothing; the last member
+cannot be removed.
+
+## Followers
+
+A follower gets the log and serves reads of its copy of the data, but
+neither votes nor counts in a majority: more readers, or a copy far away,
+without a larger or slower majority. Start it as a node that joins, then, on
+any member:
+
+```py
+clusterio.add_follower("r", "10.0.0.9:7000")
+```
+
+The leader sends it the log, or a snapshot, from then on. A follower
+forwards writes to the leader as any node does, and never stands for
+election. `add_member` makes it a member, which counts once its entry is
+appended; `remove_follower` stops sending it the log. A member removed that
+was a follower before is a follower again. The followers are named in the
+data, so they survive a change of leader; `status()["followers"]` lists them.
 
 ## Deploying
 
@@ -110,7 +146,7 @@ written as another node, or with other members (`CLUSTERIO_PEERS` naming
 other nodes), raises `ValueError` rather than vote with another node's state
 or count another cluster's majority. Changing a node's address is fine: only
 the names count. To grow a cluster, [add members](#adding-members); to
-shrink one, start a new cluster from new data.
+shrink one, [remove them](#removing-members).
 
 clusterio's traffic is not encrypted or authenticated. Run it on a private
 network, or a VPN such as WireGuard or Tailscale between the hosts.

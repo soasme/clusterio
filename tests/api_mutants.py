@@ -31,6 +31,8 @@ MEMBERS = [
     "tests/test_members.py",
     "tests/test_raft.py::test_random_behaviours_adding_members",
     "tests/test_raft.py::test_random_behaviours_adding_members_with_snapshots",
+    "tests/test_raft.py::test_random_behaviours_changing_members",
+    "tests/test_raft.py::test_random_behaviours_with_learners",
 ]
 
 # name: (file, before, after, tests)
@@ -52,7 +54,7 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     "the leader leaves a job on a node that stopped": (
         "schedule.py",
         'alive = {self.cluster.node} | {p for p, s in status["heard"].items() if s < DEAD_AFTER and p in members}',
-        'alive = {self.cluster.node} | members',
+        "alive = {self.cluster.node} | members",
         SCHEDULE,
     ),
     "missed runs run each": (
@@ -331,8 +333,9 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     "a snapshot wakes no one": (
         "cluster.py",
         "            if self.raft.applied != applied:  # a snapshot replaced the state: wake whoever waits on it\n"
+        "                self._sync_followers()\n"
         "                self._wake()",
-        "            pass",
+        "            if self.raft.applied != applied:\n                self._sync_followers()",
         COMPACTION,
     ),
     "compaction drops entries not yet applied": (
@@ -374,8 +377,32 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a leader adds members without waiting for the last change": (
         "replica.py",
+        "            if raft.changes_one(self.members, config) and raft.changes_settled(",
+        "            if raft.changes_one(self.members, config) or raft.changes_settled(",
+        MEMBERS,
+    ),
+    "a leader refuses to remove a member": (
+        "replica.py",
+        "            if raft.changes_one(self.members, config) and raft.changes_settled(",
         "            if raft.adds_one(self.members, config) and raft.changes_settled(",
-        "            if raft.adds_one(self.members, config) or raft.changes_settled(",
+        MEMBERS,
+    ),
+    "the last member is removed": (
+        "cluster.py",
+        "        if len(config) == 1:\n",
+        "        if False:\n",
+        MEMBERS,
+    ),
+    "the leader sends the log to no follower": (
+        "cluster.py",
+        "        self._sync_followers()\n        self.raft.compact()\n",
+        "        self.raft.compact()\n",
+        MEMBERS,
+    ),
+    "a follower's writes are not taken": (
+        "cluster.py",
+        "            known = source in self.peers or source in self.raft.members or source in self._followers\n",
+        "            known = source in self.peers or source in self.raft.members\n",
         MEMBERS,
     ),
     "a snapshot does not carry the configuration": (
@@ -386,8 +413,9 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a new member is never sent to": (
         "cluster.py",
+        "            for name, address in self.raft.addresses().items():\n"
         "                if name not in self.peers:\n                    self.transport.add(name, address)",
-        "                pass",
+        "            pass",
         MEMBERS,
     ),
     "a joining node never learns the cluster's name": (

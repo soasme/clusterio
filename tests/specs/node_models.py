@@ -58,7 +58,27 @@ leading_an_addition = Model(
     Node,
     constants={"id": "a", "members": ("a", "b")},
     domains={str: ("b", "c"), int: range(0, 3), Values: ([], ["x"]), Members: (("a", "b", "c"),)},
-    actions=["timeout", "propose", "heartbeat", "step_down", "receive_vote", "receive_appended", "add_member"],
+    actions=["timeout", "propose", "heartbeat", "step_down", "receive_vote", "receive_appended", "change_members"],
+    state_constraint=lambda s: s.term <= 2 and len(s.terms) <= 3,
+    check_deadlock=False,
+)
+
+# A leader of three removes "b", or itself, and leads on, counting the others only, until the change commits:
+leading_a_removal = Model(
+    Node,
+    constants={"id": "a", "members": ("a", "b", "c")},
+    domains={str: ("b", "c"), int: range(0, 3), Values: ([], ["x"]), Members: (("a", "c"), ("b", "c"))},
+    actions=["timeout", "propose", "step_down", "receive_vote", "receive_appended", "change_members"],
+    state_constraint=lambda s: s.term <= 2 and len(s.terms) <= 3,
+    check_deadlock=False,
+)
+
+# A leader of two sends the log to a learner, "f", whose entries never count.
+leading_a_learner = Model(
+    Node,
+    constants={"id": "a", "members": ("a", "b")},
+    domains={str: ("b", "f"), int: range(0, 3), Values: ([], ["x"]), Members: ((), ("f",))},
+    actions=["timeout", "propose", "heartbeat", "receive_vote", "receive_appended", "set_learners"],
     state_constraint=lambda s: s.term <= 2 and len(s.terms) <= 3,
     check_deadlock=False,
 )

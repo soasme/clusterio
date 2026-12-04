@@ -5,7 +5,8 @@ five safety properties ``clusterio.raft.RaftSpec`` states (Election Safety,
 Leader Append-Only, Log Matching, Leader Completeness and State Machine
 Safety) on the nodes' real state, keeping the history they speak of. Then
 it heals the network and checks that the cluster commits again. Some runs
-add members as they go: nodes that start out of the cluster, and join it.
+add members as they go: nodes that start out of the cluster, and join it; some remove them too; and some
+have learners, which get the log and never count.
 """
 
 from __future__ import annotations
@@ -27,11 +28,14 @@ NAMES = ["a", "b", "c", "d", "e"]
 
 
 class Sim:
-    def __init__(self, seed: int, size: int, joining: int = 0):
-        """``size`` first members, and ``joining`` nodes more that the members may add."""
+    def __init__(self, seed: int, size: int, joining: int = 0, removing: bool = False, learners: int = 0):
+        """``size`` first members, ``joining`` nodes more that the members may add, members removed if
+        ``removing``, and ``learners`` nodes more that every node names learners, as the data would."""
         self.rng = random.Random(seed)
         self.first = NAMES[:size]
-        self.names = NAMES[: size + joining]
+        self.removing = removing
+        self.learners = tuple(NAMES[size + joining : size + joining + learners])
+        self.names = NAMES[: size + joining + learners]
         self.stores = {x: Store(":memory:") for x in self.names}
         for x in self.names:
             self.stores[x].claim(x, {n: f"{n}:1" for n in self.first}, "sim", joining=x not in self.first)
@@ -46,9 +50,19 @@ class Sim:
         self.values = 0
         for node in self.nodes.values():
             self.send(node.start(self.now))
+            self.send(node.set_learners(self.learners))
 
     def replica(self, x: str) -> Replica:
         return Replica(x, self.first if x in self.first else [], self.stores[x], random.Random(self.rng.random()))
+
+    def change(self, node: Replica) -> list[str] | None:
+        """A change of members, from what ``node`` knows, which may be stale: a leader refuses one that is not."""
+        candidates = [n for n in self.names if n not in node.members and n not in self.learners]
+        if self.removing and len(node.members) > 1 and (not candidates or self.rng.random() < 0.5):
+            # Itself, often: a leader that removes itself leads on until the change commits.
+            gone = node.id if node.id in node.members and self.rng.random() < 0.4 else self.rng.choice(node.members)
+            return [n for n in node.members if n != gone]
+        return [*node.members, self.rng.choice(candidates)] if candidates else None
 
     def send(self, messages: list[dict]) -> None:
         self.network.extend(messages)
@@ -68,10 +82,9 @@ class Sim:
         elif choice < 0.75:
             self.values += 1
             entry = dumps({"id": None, "now": self.now, "op": ["dict_set", "d", str(self.values), self.values]})
-            if self.rng.random() < 0.3 and len(node.members) < len(self.names):  # add a member, if it may now
-                # From what this node knows, which may be stale: a leader refuses a change that is not one more.
-                added = [*node.members, self.rng.choice([n for n in self.names if n not in node.members])]
-                entry = dumps({"id": None, "now": self.now, "op": ["members", {n: f"{n}:1" for n in added}]})
+            changed = self.change(node) if self.rng.random() < 0.3 else None
+            if changed:
+                entry = dumps({"id": None, "now": self.now, "op": ["members", {n: f"{n}:1" for n in changed}]})
             self.send(node.propose([entry]) or [])
         elif choice < 0.85:
             self.apply(node)
@@ -81,6 +94,7 @@ class Sim:
             self.nodes[x] = self.replica(x)
             self.before[x] = None  # a restart is not a step of the node
             self.send(self.nodes[x].start(self.now))
+            self.send(self.nodes[x].set_learners(self.learners))
         self.make_snapshots()
         self.check()
 
@@ -178,7 +192,11 @@ class Sim:
             if (
                 leader
                 and term_of_last(leader) == leader.term
-                and all(n.applied == leader.last_index for n in self.nodes.values() if n.id in leader.members)
+                and all(
+                    n.applied == leader.last_index
+                    for n in self.nodes.values()
+                    if n.id in leader.members or n.id in self.learners
+                )
             ):
                 self.check_states()
                 return
@@ -240,6 +258,49 @@ def test_random_behaviours_adding_members_with_snapshots(seed: int, size: int, c
     for _ in range(600):
         sim.step()
     sim.heal()
+
+
+@pytest.mark.parametrize("size", [2, 3])
+@pytest.mark.parametrize("seed", range(40))
+def test_random_behaviours_changing_members(seed: int, size: int) -> None:
+    sim = Sim(4000 + seed, size, joining=1, removing=True)
+    for _ in range(600):
+        sim.step()
+    sim.heal()
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_random_behaviours_changing_members_with_snapshots(seed: int, compacting: None) -> None:
+    sim = Sim(5000 + seed, 3, joining=1, removing=True)
+    for _ in range(600):
+        sim.step()
+    sim.heal()
+
+
+@pytest.mark.parametrize("size", [1, 2, 3])
+@pytest.mark.parametrize("seed", range(30))
+def test_random_behaviours_with_learners(seed: int, size: int) -> None:
+    sim = Sim(6000 + seed, size, joining=1, removing=True, learners=1)
+    for _ in range(600):
+        sim.step()
+    sim.heal()
+
+
+def test_runs_that_remove_members_remove_them() -> None:
+    """The runs above are not vacuous: most remove a member, and leaders remove themselves and lead on outside
+    their configuration. That such a leader steps down once the change commits, which a newer term overtakes in
+    these runs, ``tests/test_members.py`` and the node's models check."""
+    shrunk = led_outside = 0
+    for seed in range(20):
+        sim = Sim(4000 + seed, 3, joining=1, removing=True)
+        outside = False
+        for _ in range(600):
+            sim.step()
+            outside = outside or any(n.role == "leader" and n.id not in n.members for n in sim.nodes.values())
+        sim.heal()
+        shrunk += min(len(n.members) for n in sim.nodes.values()) < 3
+        led_outside += outside
+    assert shrunk >= 10 and led_outside >= 3, (shrunk, led_outside)
 
 
 def test_runs_that_add_members_add_them() -> None:

@@ -126,7 +126,9 @@ CLUSTERIO_NODE=c clusterio run app.py:main      # on host c
 | `CLUSTERIO_DATA` | Directory for the node's SQLite database | `.clusterio/<node>` |
 
 A running cluster can grow: start a fourth node with `CLUSTERIO_JOIN=1`, then call
-`clusterio.add_member("d", "10.0.0.4:7000")` on any member. See
+`clusterio.add_member("d", "10.0.0.4:7000")` on any member, and shrink with
+`clusterio.remove_member("d")`. Followers get the log without counting in a
+majority: `clusterio.add_follower("r", "10.0.0.9:7000")`. See
 [Adding members](https://clusterio.julin.ai/configuration/#adding-members).
 
 Or embed a node and choose its configuration in code:

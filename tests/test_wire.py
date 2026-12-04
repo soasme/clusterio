@@ -172,9 +172,12 @@ def test_any_message_with_changes_of_members_leaves_the_node_whole(make: Any, se
             assert node.node == before, m
         assert node.store.entries() == node.log
         assert tuple(sorted(node.members)) == newest_members(node.log)
-        if node.id not in node.members and node.role != "leader":
+        n = node.node
+        if n.role != "leader" and not raft.may_stand(
+            n.id, n.members, n.base_index, n.base_config, n.configs, n.commit_index
+        ):
             now += 1.0
-            assert node.tick(now) == [] and node.role != "candidate"  # a node out of its configuration never stands
+            assert node.tick(now) == [] and node.role != "candidate"  # nor of the one committed: it never stands
 
 
 def test_a_message_that_contradicts_the_committed_log_is_refused(caplog: pytest.LogCaptureFixture) -> None:

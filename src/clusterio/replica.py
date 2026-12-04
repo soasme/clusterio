@@ -16,7 +16,7 @@ import logging
 import os
 import random
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -234,17 +234,26 @@ class Replica:
         if self.node.role != "leader":
             if now < self.election_due:
                 return []
-            if self.id not in self.members:
-                self._reset_election()  # not a member yet: it waits for a leader to add it
+            node = self.node
+            if not raft.may_stand(
+                self.id, node.members, node.base_index, node.base_config, node.configs, node.commit_index
+            ):
+                self._reset_election()  # not a member, yet or any more: it waits for a leader to add it
                 return []
             return self.timeout()
-        peers = self.peers
-        heard = 1 + sum(now - self.heard.get(p, now) < ELECTION[1] for p in peers)
-        if not raft.is_quorum(heard, len(peers) + 1):
+        heard = (self.id in self.members) + sum(now - self.heard.get(p, now) < ELECTION[1] for p in self.peers)
+        if not raft.is_quorum(heard, len(self.members)):
             self.node.step_down()
             self._reset_election()
             return []
         return self.heartbeat() if now >= self.heartbeat_due else []
+
+    def set_learners(self, names: Iterable[str]) -> list[Message]:
+        """Send the log to the followers ``names`` too, when this node leads: they never count."""
+        learners = tuple(sorted(n for n in names if n != self.id))
+        if learners == self.node.learners:
+            return []
+        return self._step(self.node.set_learners(learners))
 
     def heartbeat(self) -> list[Message]:
         """Append-entries to every peer, if this node leads."""
@@ -253,9 +262,9 @@ class Replica:
     def propose(self, values: list[str]) -> list[Message] | None:
         """Append values to the log and send them, if this node leads; None if it does not.
 
-        A value that is a configuration is appended only if it adds one member to this one, and the last change
-        is committed, as is an entry of this leader's term; otherwise it is dropped, and the caller retries:
-        None too, if it was the only value.
+        A value that is a configuration is appended only if it adds one member to this one or removes one, and
+        the last change is committed, as is an entry of this leader's term; otherwise it is dropped, and the caller
+        retries: None too, if it was the only value.
         """
         node = self.node
         if node.role != "leader":
@@ -271,10 +280,10 @@ class Replica:
             if plain:
                 out.extend(node.propose(plain))
                 plain = []
-            if raft.adds_one(self.members, config) and raft.changes_settled(
+            if raft.changes_one(self.members, config) and raft.changes_settled(
                 node.base_index, node.base_term, node.terms, node.configs, node.commit_index, node.term
             ):
-                out.extend(node.add_member(v, config))
+                out.extend(node.change_members(v, config))
             else:
                 refused = True
         if plain:
@@ -331,7 +340,7 @@ class Replica:
         kind = m["type"]
         if kind == "request_vote":
             out = node.receive_request_vote(m["term"], m["source"], m["last_log_term"], m["last_log_index"])
-            if out[0]["granted"]:
+            if out and out[0]["granted"]:  # none, to a server not a member
                 self._reset_election()
         elif kind == "vote":
             out = node.receive_vote(m["term"], m["source"], m["granted"])

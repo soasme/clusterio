@@ -107,6 +107,35 @@ MUTANTS = {
         "            self.config = configuration((), config, self.configs)\n",
         "",
     ),
+    # Removing members, and learners.
+    "a leader that removed itself counts itself": (
+        "    return ([last] if id in config else []) + [match_index[p] for p in others(id, config)]",
+        "    return [last] + [match_index[p] for p in others(id, config)]",
+    ),
+    "a leader counts its learners": (
+        "        agreed = agreed_index(acks(self.id, config, last, self.match_index))\n            self.commit_index",
+        "        agreed = agreed_index([last] + [self.match_index[p] for p in peers if p != self.id])\n"
+        "            self.commit_index",
+    ),
+    "a leader that removed itself leads on": (
+        "                    # It removed itself, and the change is committed: it leads no more (§4.2.2).\n"
+        '                    self.role = "follower"\n',
+        "                    # It removed itself, and the change is committed: it leads no more (§4.2.2).\n"
+        "                    pass\n",
+    ),
+    "a leader sends nothing to learners": (
+        "    return others(id, config) + tuple(p for p in learners if p not in config and p != id)",
+        "    return others(id, config)",
+    ),
+    "a leader that removed itself never stands again": (
+        "    return id in configuration(members, base_config, configs) or id in configuration(\n"
+        "        members, base_config, configs[: commit_index - base_index]\n    )",
+        "    return id in configuration(members, base_config, configs)",
+    ),
+    "a removed server's vote requests are taken up": (
+        "        if len(config) > 0 and source not in config and self.leader != NONE:\n",
+        "        if False:\n",
+    ),
 }
 
 
@@ -129,7 +158,9 @@ def main(command: list[str]) -> int:
 if __name__ == "__main__":
     # The simulation first, as it is quicker; then Tanny on the node's own models.
     default = (
-        "uv run pytest -x -q tests/test_members.py::test_a_candidate_counts_only_the_votes_of_members tests/test_raft.py"
+        "uv run pytest -x -q tests/test_members.py::test_a_candidate_counts_only_the_votes_of_members"
+        " tests/test_members.py::test_a_node_drops_a_vote_request_from_a_server_not_a_member"
+        " tests/test_members.py::test_a_leader_that_removed_itself_stands_until_the_change_commits tests/test_raft.py"
         " && uv run tanny check --workers 4 --root src tests/specs/node_models.py"
     )
     sys.exit(main(sys.argv[1:] or ["sh", "-c", default]))
