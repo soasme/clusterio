@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+* Give the release's tests an hour: they take about 40 minutes now
+
 ## 0.4.0
 
 * Check that CI lists every model of a cluster, and leaves the node's to the devbox
