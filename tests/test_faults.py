@@ -209,7 +209,12 @@ def run_clients(h: Harness, seconds: float, op: Any, clients: int = 6) -> None:
 def describe(nodes: list[Cluster]) -> str:
     return "; ".join(
         f"{n.node}: {n.raft.role} term {n.raft.term} log {len(n.raft.log)} commit {n.raft.commit_index} "
-        f"applied {n.raft.applied} halted {n._halted} failed {n._failed}"
+        f"applied {n.raft.applied} halted {n._halted} failed {n._failed} leader {n.raft.leader}"
+        + (
+            f" next {n.raft.node.next_index} match {n.raft.node.match_index} waiting {sorted(n.raft.node.waiting)}"
+            if n.raft.role == "leader"
+            else ""
+        )
         for n in nodes
     )
 
@@ -224,7 +229,9 @@ def converge(h: Harness) -> None:
             nodes[0].dict("markers")[marker] = True
             break
         except Unavailable:
-            assert time.monotonic() < deadline, "the healed cluster does not commit"
+            assert time.monotonic() < deadline, (
+                f"the healed cluster does not commit: {describe(nodes)}; cut {h.net.cut}"
+            )
     for n in nodes:
         assert n.wait_for(lambda n=n: marker in n.dict("markers"), timeout=30), (
             f"{n.node} does not catch up: {describe(nodes)}"

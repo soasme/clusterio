@@ -11,6 +11,11 @@ configuration, every node's name and address. A node refuses frames from a
 node of another cluster, which would count a majority otherwise, and says so
 in its log. A node joining a running cluster takes the name from the first
 frame it receives: its leader's.
+
+Every frame carries its sender's address too. A node learns a member's
+address from the entry that added it; one behind that entry hears from the
+new member, perhaps its leader, and answers it at the address its frames
+give, or it could never catch up.
 """
 
 from __future__ import annotations
@@ -106,7 +111,7 @@ class Transport:
         peer = message["dest"]
         if peer not in self.queues or self.cluster is None:
             return  # a node with no address known, or not yet in a cluster: dropped, as the network may
-        frame = dumps({**message, "cluster": self.cluster}).encode()
+        frame = dumps({**message, "cluster": self.cluster, "address": self.addresses[self.me]}).encode()
         if self.queued[peer] + len(frame) > QUEUE_BYTES:
             return  # dropped: Raft sends again
         with contextlib.suppress(asyncio.QueueFull):
@@ -163,12 +168,23 @@ class Transport:
                         message.get("source"),
                     )
                     return
+                self._learn(message.get("source"), message.get("address"))
                 self.deliver(message)
         except (OSError, asyncio.IncompleteReadError, ValueError):
             pass
         finally:
             self.tasks.discard(task)
             writer.close()
+
+    def _learn(self, source: Any, address: Any) -> None:
+        """Answer a sender whose address this node does not know where its frames say it is."""
+        if not isinstance(source, str) or not isinstance(address, str) or source in self.addresses:
+            return
+        try:
+            split_address(address)
+        except ValueError:
+            return
+        self.add(source, address)
 
 
 def _nodelay(writer: asyncio.StreamWriter) -> None:

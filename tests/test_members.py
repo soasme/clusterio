@@ -233,6 +233,40 @@ def test_a_transport_sends_to_a_member_added_while_it_runs() -> None:
     assert [m.get("n") for m in got] == [2]
 
 
+def test_a_node_answers_a_member_it_has_no_address_for_where_its_frames_say_it_is() -> None:
+    """A node behind the entry that added d hears from d, maybe its leader: its answers must reach d."""
+    import asyncio
+
+    from clusterio import net
+
+    pa, pd = free_ports(2)
+    got: list[dict] = []
+    a = net.Transport("a", {"a": f"127.0.0.1:{pa}"}, lambda m: None, "x")
+    d = net.Transport("d", {"a": f"127.0.0.1:{pa}", "d": f"127.0.0.1:{pd}"}, got.append, "x")
+
+    async def go() -> None:
+        await a.start()
+        await d.start()
+        d.send({"type": "append_entries", "source": "d", "dest": "a"})
+        for _ in range(200):
+            if "d" in a.addresses:
+                break
+            await asyncio.sleep(0.01)
+        a.send({"type": "appended", "source": "a", "dest": "d"})
+        for _ in range(200):
+            if got:
+                break
+            await asyncio.sleep(0.01)
+        a._learn("s", "nowhere")  # an address that is none: not taken
+        a._learn("d", "127.0.0.1:1")  # nor one for a node it knows: the configuration says where d is
+        for t in (a, d):
+            await t.stop()
+
+    asyncio.run(go())
+    assert [m["type"] for m in got] == ["appended"]
+    assert a.addresses == {"a": f"127.0.0.1:{pa}", "d": f"127.0.0.1:{pd}"}
+
+
 def test_a_member_added_but_never_started_leaves_three_of_four_to_commit(tmp_path: Path) -> None:
     """Its slot counts in every majority: a, b and c are three of four. One more loss would stop writes."""
     nodes = Nodes(tmp_path)

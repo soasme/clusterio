@@ -407,6 +407,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "            known = source in self.peers or source in self.raft.members\n",
         MEMBERS,
     ),
+    "a node answers no one whose address it has not been given": (
+        "net.py",
+        '                self._learn(message.get("source"), message.get("address"))\n',
+        "",
+        MEMBERS,
+    ),
     "a snapshot does not carry the configuration": (
         "store.py",
         '                        *([("config", config[0])] if config else []),\n',
