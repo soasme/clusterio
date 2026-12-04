@@ -240,9 +240,11 @@ make mutants    # each planted bug must be caught
 make spec-deep  # larger models: before a release
 ```
 
-CI runs all but `make spec-deep` on every pull request and push to main:
-each model is a job of its own, and the mutants run in shares, with
-`SHARD=k/n` picking every `n`th mutant from the `k`th.
+CI runs the lint, the types, the tests and the models of a cluster on every
+pull request and push to main. The node's models and the mutants take
+hours, more than a CI job may, and run on a larger machine when a change
+needs them; `SHARD=k/n` runs every `n`th mutant from the `k`th, to split
+them across processes.
 
 ## What is not checked yet
 

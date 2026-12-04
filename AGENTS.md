@@ -31,8 +31,9 @@ and speed are features.
 * Never weaken an invariant, a model bound or a test to make a check pass.
   A counterexample is a bug in the spec or the code.
 * A new Raft bug found is a new mutant in `tests/mutants.py` and a test
-  that catches it. `make mutants` catches every mutant before a release, and
-  `make spec-deep` passes.
+  that catches it. The node's models (`make spec`), `make mutants`,
+  `make mutants-api` and `make spec-deep` take hours: run them on the
+  devbox when a change needs them, never on CI or a laptop.
 * Every Python example in README.md and docs/ runs: `tests/test_docs.py`.
   A ```py block is shown but not run. docs/*.md is the site
   (https://clusterio.julin.ai): add a page to `PAGES` in
@@ -45,5 +46,4 @@ and speed are features.
 * Release with `python scripts/bumpversion.py patch|minor|major` (add `-y`
   to commit, tag and push). The `vX.Y.Z` tag runs
   .github/workflows/release.yml, which runs `make check` and publishes to
-  PyPI from the `pypi` environment. Run `make mutants` and `make spec-deep`
-  before a release.
+  PyPI from the `pypi` environment.
