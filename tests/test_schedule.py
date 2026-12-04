@@ -140,13 +140,14 @@ def test_a_schedule_is_refused_as_the_schedule_library_refuses_it() -> None:
 
 def test_a_job_runs_every_interval_and_a_job_that_returns_cancel_job_runs_once(one: Cluster) -> None:
     jobs = one.scheduler
+    start = time.time()
     every = jobs.every(0.2).seconds.do(record, "every")
     once = jobs.every(0.2).seconds.do(record_then_cancel, "once")
     eventually(lambda: len(runs("every")) >= 3)
     assert [n for n, _ in runs("every")] == ["a"] * len(runs("every"))
     times = [t for _, t in runs("every")]
-    # Each run is due an interval after the last was due, not after it ran: a late run does not delay the rest.
-    assert (times[-1] - times[0]) / (len(times) - 1) > 0.15
+    # The k-th run is due k intervals after the job was made, and runs no sooner: never more runs than intervals.
+    assert len(times) <= (times[-1] - start) / 0.2 + 0.01
     assert len(runs("once")) == 1 and jobs.get_job(once.id) is None  # type: ignore[arg-type]
     assert [j.id for j in jobs.get_jobs()] == [every.id]
     assert every.node == "a" and every.next_run is not None and every.last_run is not None
@@ -212,7 +213,9 @@ def test_a_late_run_past_its_grace_is_skipped_and_missed_runs_run_once(one: Clus
     jobs = one.scheduler
     past = dt.datetime.now() - dt.timedelta(seconds=10)
     jobs.add_job(record, "interval", seconds=1, args=["graced"], next_run_time=past, misfire_grace_time=1)
-    jobs.add_job(record, "interval", seconds=1, args=["coalesced"], next_run_time=past, id="coalesced")
+    # Due 285s ago, every 30s: the last run missed was due 15s ago, so the next is due in 15s, not while we look.
+    long_ago = dt.datetime.now() - dt.timedelta(seconds=285)
+    jobs.add_job(record, "interval", seconds=30, args=["coalesced"], next_run_time=long_ago, id="coalesced")
     eventually(lambda: len(runs("coalesced")) >= 1)
     time.sleep(0.5)
     assert len(runs("coalesced")) == 1  # ten missed runs, run once
