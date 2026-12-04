@@ -69,6 +69,6 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7002"}, data=".clusterio/a2") as c
 ## In tests
 
 A one-node `Cluster` on a temporary directory is a fast, real cluster for
-unit tests; three in one process test failover. clusterio's own tests do
+unit tests; three in one process test failover. ClusterIO's own tests do
 both: see
 [tests/test_cluster.py](../tests/test_cluster.py).

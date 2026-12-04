@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the clusterio documentation site from docs/*.md into build/site/.
+"""Build the ClusterIO documentation site from docs/*.md into build/site/.
 
     python3 scripts/build_docs.py [OUT]
 
@@ -29,13 +29,13 @@ TAGLINE = "Build distributed applications with the Python you know."
 
 # (section, slug, source, title, description). The first page is the home page.
 PAGES = [
-    ("Get Started", "", "index.md", "clusterio", TAGLINE),
+    ("Get Started", "", "index.md", "ClusterIO", TAGLINE),
     (
         "Get Started",
         "quickstart",
         "quickstart.md",
         "Quick start",
-        "Install clusterio, share a dict, then run the same script on three nodes.",
+        "Install ClusterIO, share a dict, then run the same script on three nodes.",
     ),
     ("Guide", "data", "data.md", "Shared data", "dict, list and files that every node of the cluster shares."),
     (
@@ -101,7 +101,7 @@ PAGES = [
         "Correctness",
         "The Raft spec, its five safety properties, and the layers of tests.",
     ),
-    ("Reference", "api", "api.md", "API reference", "Every public function and class of clusterio."),
+    ("Reference", "api", "api.md", "API reference", "Every public function and class of ClusterIO."),
     ("Reference", "changelog", "../CHANGELOG.md", "Changelog", "What changed in each release."),
 ]
 TABS = [
@@ -325,7 +325,7 @@ def render_page(idx: int, version: str) -> tuple[str, list[dict[str, str]]]:
         if nxt
         else "<span></span>"
     )
-    page_title = f"clusterio — {TAGLINE}" if not slug else f"{title} — clusterio"
+    page_title = f"ClusterIO — {TAGLINE}" if not slug else f"{title} — ClusterIO"
     url = f"{SITE_URL}/{slug + '/' if slug else ''}"
     ld = {
         "@context": "https://schema.org",
@@ -353,7 +353,7 @@ def render_page(idx: int, version: str) -> tuple[str, list[dict[str, str]]]:
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="{"website" if not slug else "article"}">
-<meta property="og:site_name" content="clusterio">
+<meta property="og:site_name" content="ClusterIO">
 <meta property="og:title" content="{html.escape(page_title)}">
 <meta property="og:description" content="{html.escape(desc)}">
 <meta property="og:url" content="{url}">
@@ -367,7 +367,7 @@ def render_page(idx: int, version: str) -> tuple[str, list[dict[str, str]]]:
   <div class="header-inner">
     <div class="header-left">
       <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
-      <a class="brand" href="{rel_root}index.html">{LOGO_SVG}<span>clusterio</span><span class="version-tag">{html.escape(version)}</span></a>
+      <a class="brand" href="{rel_root}index.html">{LOGO_SVG}<span>ClusterIO</span><span class="version-tag">{html.escape(version)}</span></a>
       <nav class="top-nav" aria-label="Primary navigation">{nav}</nav>
     </div>
     <div class="header-right">
@@ -452,8 +452,8 @@ def build(out: Path) -> None:
     (out / ".nojekyll").write_text("")
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {SITE_URL}/sitemap.xml\n")
     manifest = {
-        "name": "clusterio",
-        "short_name": "clusterio",
+        "name": "ClusterIO",
+        "short_name": "ClusterIO",
         "description": TAGLINE,
         "start_url": "/",
         "display": "browser",
@@ -469,11 +469,11 @@ def build(out: Path) -> None:
 
     # llms.txt indexes the pages; llms-full.txt is every page and the agent skill in one file.
     llms = [
-        f"# clusterio\n\n> {TAGLINE}\n",
+        f"# ClusterIO\n\n> {TAGLINE}\n",
         f"Everything in one file: [{SITE_URL}/llms-full.txt]({SITE_URL}/llms-full.txt)\n",
     ]
     llms.append(
-        f"## Agent skill\n\n- [clusterio skill]({SITE_URL}/skills/clusterio/SKILL.md): how to build with clusterio, for coding agents\n"
+        f"## Agent skill\n\n- [ClusterIO skill]({SITE_URL}/skills/clusterio/SKILL.md): how to build with ClusterIO, for coding agents\n"
     )
     llms.append("## Documentation\n")
     llms += [
@@ -484,7 +484,7 @@ def build(out: Path) -> None:
     skill = ROOT / "skills" / "clusterio" / "SKILL.md"
     (out / "skills" / "clusterio").mkdir(parents=True)
     shutil.copy2(skill, out / "skills" / "clusterio" / "SKILL.md")
-    full = [f"# clusterio {version}\n\n> {TAGLINE}\n\nWebsite: {SITE_URL}/\nRepository: {REPO}\n"]
+    full = [f"# ClusterIO {version}\n\n> {TAGLINE}\n\nWebsite: {SITE_URL}/\nRepository: {REPO}\n"]
     for path in [skill] + [DOCS / src for _, _, src, _, _ in PAGES]:
         full.append(f"---\n\n<!-- source: {path.resolve().relative_to(ROOT)} -->\n\n{path.read_text().strip()}\n")
     (out / "llms-full.txt").write_text("\n".join(full))

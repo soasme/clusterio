@@ -10,7 +10,7 @@ that reads three environment variables the first time it is used:
 | `CLUSTERIO_PEERS` | Every node, this one included: `a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000` | this node alone |
 | `CLUSTERIO_DATA` | Directory for the node's SQLite database | `.clusterio/<node>` |
 
-With nothing set, clusterio is a one-node cluster on disk, so a script runs
+With nothing set, ClusterIO is a one-node cluster on disk, so a script runs
 the same way on a laptop and, with three variables set, across three hosts.
 
 A node listens on the address its own entry in `CLUSTERIO_PEERS` gives, so
@@ -148,5 +148,5 @@ or count another cluster's majority. Changing a node's address is fine: only
 the names count. To grow a cluster, [add members](#adding-members); to
 shrink one, [remove them](#removing-members).
 
-clusterio's traffic is not encrypted or authenticated. Run it on a private
+ClusterIO's traffic is not encrypted or authenticated. Run it on a private
 network, or a VPN such as WireGuard or Tailscale between the hosts.

@@ -1,7 +1,7 @@
 # Correctness
 
 Raft is easy to get almost right, and an almost-right consensus protocol
-loses data in the one interleaving nobody tested. clusterio checks itself
+loses data in the one interleaving nobody tested. ClusterIO checks itself
 in layers, from the model checker down to real processes on a real
 network. The specification is not a separate document: it is written on the
 code that runs, so what is checked is what runs.

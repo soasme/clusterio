@@ -1,11 +1,11 @@
 ---
 name: clusterio
-description: Build distributed Python applications with clusterio - shared dict, list and files across hosts, transactions and leased locks on Raft and SQLite. Use when writing, reviewing or debugging code that imports clusterio, or when asked to share state or coordinate work across hosts or processes in Python.
+description: Build distributed Python applications with ClusterIO - shared dict, list and files across hosts, transactions and leased locks on Raft and SQLite. Use when writing, reviewing or debugging code that imports ClusterIO, or when asked to share state or coordinate work across hosts or processes in Python.
 ---
 
-# clusterio
+# ClusterIO
 
-clusterio makes a group of hosts share `dict`, `list` and files, and run
+ClusterIO makes a group of hosts share `dict`, `list` and files, and run
 functions atomically on all of them. Docs: https://clusterio.julin.ai/
 
 ## The API

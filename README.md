@@ -2,7 +2,7 @@
   <img src="docs/assets/logo.svg" width="72" height="72" alt="clusterio">
 </p>
 
-<h1 align="center">clusterio</h1>
+<h1 align="center">ClusterIO</h1>
 
 <p align="center">
   <strong>Build distributed applications with the Python you know.</strong><br>
@@ -45,13 +45,13 @@ it on three hosts with three environment variables set and it is a
 distributed application: every host sees the same `users`, `jobs` and
 files, and keeps working when one host dies.
 
-## Why clusterio
+## Why ClusterIO
 
 - **Familiar.** `dict`, `list`, `set`, `open`, `threading.Lock`,
   `queue.Queue`. No client
   library, query language or schema to learn.
 - **Nothing to operate.** No ZooKeeper, etcd or Redis. Each process that
-  imports clusterio is a node; `pip install clusterio` is the whole setup.
+  imports `clusterio` is a node; `pip install clusterio` is the whole setup.
 - **Peer-to-peer and fast.** Every node holds the whole state, so reads are
   local SQLite queries. Writes take about a millisecond.
 - **Coordination built in.** Transactions, and the lock, semaphore, event,
@@ -180,12 +180,12 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 - **A write needs a majority**; without one it raises
   `clusterio.Unavailable`.
 
-Details, and what clusterio does not do yet, are in
+Details, and what ClusterIO does not do yet, are in
 [Consistency](https://clusterio.julin.ai/consistency/).
 
 ## How it is verified
 
-Raft is easy to get almost right, so clusterio checks itself in layers:
+Raft is easy to get almost right, so ClusterIO checks itself in layers:
 
 | Layer | What it checks |
 | --- | --- |

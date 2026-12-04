@@ -6,11 +6,11 @@
 pip install clusterio        # or: uv add clusterio
 ```
 
-clusterio needs Python 3.10 or later and runs on Linux and macOS.
+ClusterIO needs Python 3.10 or later and runs on Linux and macOS.
 
 ## One node
 
-With nothing configured, clusterio is a one-node cluster that keeps its data
+With nothing configured, ClusterIO is a one-node cluster that keeps its data
 in `.clusterio/local`. Save this as `counter.py`:
 
 ```python

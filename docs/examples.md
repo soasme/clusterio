@@ -1,7 +1,7 @@
 # Examples
 
 Each example is a plain Python module, started with `clusterio run`, and
-each runs in clusterio's tests, on one node and on three.
+each runs in ClusterIO's tests, on one node and on three.
 
 ## A key-value server
 

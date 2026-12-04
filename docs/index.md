@@ -1,6 +1,6 @@
-# clusterio
+# ClusterIO
 
-clusterio gives a group of hosts one shared `dict`, `list` and file system,
+ClusterIO gives a group of hosts one shared `dict`, `list` and file system,
 and functions that run atomically on all of them. You write a Python script;
 three environment variables make it a distributed application.
 
@@ -19,9 +19,9 @@ with clusterio.open("reports/today.txt", "w") as f:
 
 Underneath, the nodes keep one log with [Raft](https://raft.github.io/raft.pdf)
 and apply it to SQLite. There is no server to install: each process that
-imports clusterio is a node.
+imports `clusterio` is a node.
 
-## Why clusterio
+## Why ClusterIO
 
 - **Familiar.** `dict`, `list`, `open`, `threading.Lock`: the types you
   already use, shared across hosts. No client library, query language or
@@ -57,6 +57,6 @@ imports clusterio is a node.
 - [Quick start](quickstart.md): from one script to three nodes in five minutes.
 - [Shared data](data.md), [Transactions](transactions.md) and [Coordination](coordination.md): the guide.
 - [Examples](examples.md): a key-value server, a work queue and a cron scheduler.
-- [Consistency](consistency.md): what clusterio guarantees, and what it does not.
+- [Consistency](consistency.md): what ClusterIO guarantees, and what it does not.
 
 > **Note** ClusterIO is alpha: the API may change before 1.0, and traffic between nodes is neither authenticated nor encrypted, so run it on a network you trust.

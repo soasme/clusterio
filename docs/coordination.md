@@ -1,6 +1,6 @@
 # Coordination
 
-Threads in one process coordinate with `threading` and `queue`. clusterio
+Threads in one process coordinate with `threading` and `queue`. ClusterIO
 has the same objects for threads anywhere in the cluster, with the same
 methods and exceptions:
 
@@ -81,7 +81,7 @@ A lease guarantees one holder only as far as clocks and pauses allow: a
 holder paused longer than `ttl` wakes still believing it holds the lock.
 Two ways to be exact, whatever the clocks:
 
-- When the work writes to clusterio, do the write in a transaction that
+- When the work writes to ClusterIO, do the write in a transaction that
   checks the condition it depends on.
 - When it writes elsewhere, send the lock's **fencing token** with each
   request. Tokens grow with every grant of the name, so the resource keeps
