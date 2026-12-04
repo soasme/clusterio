@@ -211,16 +211,17 @@ def test_add_job_takes_apschedulers_arguments(one: Cluster) -> None:
 
 def test_a_late_run_past_its_grace_is_skipped_and_missed_runs_run_once(one: Cluster) -> None:
     jobs = one.scheduler
-    past = dt.datetime.now() - dt.timedelta(seconds=10)
-    jobs.add_job(record, "interval", seconds=1, args=["graced"], next_run_time=past, misfire_grace_time=1)
+    # Due 13.5s ago, every 6s: the last run missed was due 1.5s ago, past its second of grace; the next is in 4.5s.
+    past = dt.datetime.now() - dt.timedelta(seconds=13.5)
+    jobs.add_job(record, "interval", seconds=6, args=["graced"], next_run_time=past, misfire_grace_time=1)
     # Due 285s ago, every 30s: the last run missed was due 15s ago, so the next is due in 15s, not while we look.
     long_ago = dt.datetime.now() - dt.timedelta(seconds=285)
     jobs.add_job(record, "interval", seconds=30, args=["coalesced"], next_run_time=long_ago, id="coalesced")
     eventually(lambda: len(runs("coalesced")) >= 1)
     time.sleep(0.5)
     assert len(runs("coalesced")) == 1  # ten missed runs, run once
-    assert runs("graced") == []  # ten seconds late, past a second of grace: skipped
-    eventually(lambda: len(runs("graced")) >= 1, timeout=3)  # then on time
+    assert runs("graced") == []  # each missed run late past its second of grace: skipped
+    eventually(lambda: len(runs("graced")) >= 1, timeout=8)  # then on time
 
 
 def test_run_all_makes_every_job_due_now(one: Cluster) -> None:
