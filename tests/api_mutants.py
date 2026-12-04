@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from mutants import shard
+
 SRC = Path(__file__).parent.parent / "src" / "clusterio"
 
 API = ["tests/test_api.py"]
@@ -452,7 +454,7 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
 
 
 def main() -> int:
-    names = sys.argv[1:] or list(MUTANTS)
+    names = sys.argv[1:] or shard(list(MUTANTS))
     originals = {f: (SRC / f).read_text() for f in {MUTANTS[n][0] for n in names}}
     missed = []
     try:

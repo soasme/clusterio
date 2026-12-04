@@ -240,6 +240,10 @@ make mutants    # each planted bug must be caught
 make spec-deep  # larger models: before a release
 ```
 
+CI runs all but `make spec-deep` on every pull request and push to main:
+each model is a job of its own, and the mutants run in shares, with
+`SHARD=k/n` picking every `n`th mutant from the `k`th.
+
 ## What is not checked yet
 
 - Liveness: that a cluster with a stable majority elects a leader and

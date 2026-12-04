@@ -21,3 +21,14 @@ def test_each_api_mutant_has_its_code(name: str) -> None:
     for test in tests:
         file, _, name = test.partition("::")
         assert (root / file).exists() and (not name or f"def {name}(" in (root / file).read_text()), test
+
+
+def test_the_shards_of_a_run_plant_each_mutant_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = list(api_mutants.MUTANTS)
+    shards = []
+    for k in range(1, 5):
+        monkeypatch.setenv("SHARD", f"{k}/4")
+        shards += mutants.shard(names)
+    assert sorted(shards) == sorted(names)
+    monkeypatch.delenv("SHARD")
+    assert mutants.shard(names) == names

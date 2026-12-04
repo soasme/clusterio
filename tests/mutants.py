@@ -8,6 +8,7 @@ tests miss is a hole in them.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -139,11 +140,18 @@ MUTANTS = {
 }
 
 
+def shard(names: list[str]) -> list[str]:
+    """The ``k``-th of ``n`` shares of ``names``, for ``SHARD=k/n`` (``k`` from 1), as CI splits a run; all without it."""
+    k, n = map(int, os.environ.get("SHARD", "1/1").split("/"))
+    return names[k - 1 :: n]
+
+
 def main(command: list[str]) -> int:
     original = SPEC.read_text()
     missed = []
     try:
-        for name, (before, after) in MUTANTS.items():
+        for name in shard(list(MUTANTS)):
+            before, after = MUTANTS[name]
             assert before in original, name
             SPEC.write_text(original.replace(before, after))
             caught = subprocess.run(command, capture_output=True).returncode != 0
