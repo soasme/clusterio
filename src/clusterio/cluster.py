@@ -41,6 +41,7 @@ from .structures import Count, Counter, Deque
 
 if TYPE_CHECKING:
     from .aio import API
+    from .futures import Executor
     from .schedule import Scheduler
 
 log = logging.getLogger("clusterio")
@@ -214,6 +215,12 @@ class Cluster:
 
     def deque(self, name: str, maxlen: int | None = None) -> Deque:
         return Deque(self._self, name, maxlen)
+
+    def executor(self, name: str = "default", max_workers: int | None = None) -> Executor:
+        """This node's workers for the executor ``name``, as ``ThreadPoolExecutor``. See ``clusterio.futures``."""
+        from .futures import Executor
+
+        return Executor(self._self, name, max_workers)
 
     def now(self) -> float:
         return now()

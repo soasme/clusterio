@@ -37,6 +37,7 @@ from .coordination import (  # noqa: E402
     Set,
 )
 from .data import Dict, File, List, Transaction, open_file  # noqa: E402
+from .futures import Executor, executor  # noqa: E402
 from .structures import Count, Counter, Deque  # noqa: E402
 
 __all__ = [
@@ -50,6 +51,7 @@ __all__ = [
     "Deque",
     "Dict",
     "Event",
+    "Executor",
     "LifoQueue",
     "List",
     "Lock",
@@ -71,6 +73,7 @@ __all__ = [
     "deque",
     "dict",
     "event",
+    "executor",
     "list",
     "lifo_queue",
     "listdir",

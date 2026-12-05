@@ -61,6 +61,13 @@ PAGES = [
     ),
     (
         "Guide",
+        "futures",
+        "futures.md",
+        "Running tasks",
+        "clusterio.executor: concurrent.futures with the cluster's nodes as workers.",
+    ),
+    (
+        "Guide",
         "configuration",
         "configuration.md",
         "Configuration and CLI",
