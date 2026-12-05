@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+
+* Add clusterio.testing and pytest fixtures: a cluster in an app's tests, its nodes crashed and cut off at will
+* Add clusterio.executor: concurrent.futures with the cluster's nodes as workers, each task run at most once
+* Add LIFO and priority queues, deque, cache, lru_cache and shelve, as the standard library's
+* Let every commit's tests on main finish: only a pull request's newer push cancels a run
+* Add clusterio.rlock, clusterio.condition and clusterio.bounded_semaphore, as threading's
+* Add clusterio.counter and clusterio.count, as collections.Counter and itertools.count
+* Add a Helm chart: a node per pod, stable names for the peers, a volume per node
+* Take the planted code out when a mutant run is killed or its terminal closes
+* Test that a follower takes the entries past its snapshot from a message that starts before it
+
 ## 0.4.1
 
 * Give the release's tests an hour: they take about 40 minutes now
