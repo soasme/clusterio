@@ -1,6 +1,9 @@
 {{- if lt (int .Values.members) 1 }}
 {{- fail "members must be at least 1" }}
 {{- end }}
+{{- if and (not .Values.scaling.enabled) (ne (int (include "clusterio.replicas" .)) (int .Values.members)) }}
+{{- fail "replicas other than members need scaling.enabled" }}
+{{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -9,7 +12,7 @@ metadata:
     {{- include "clusterio.labels" . | nindent 4 }}
 spec:
   serviceName: {{ include "clusterio.fullname" . }}
-  replicas: {{ .Values.members }}
+  replicas: {{ include "clusterio.replicas" . }}
   podManagementPolicy: Parallel  # a majority must be up before any node can start serving
   selector:
     matchLabels:
@@ -19,6 +22,10 @@ spec:
       labels:
         {{- include "clusterio.labels" . | nindent 8 }}
     spec:
+      {{- if .Values.scaling.enabled }}
+      serviceAccountName: {{ include "clusterio.fullname" . }}
+      terminationGracePeriodSeconds: 60  # a pod scaled away leaves the members first
+      {{- end }}
       containers:
         - name: clusterio
           image: "{{ required "image.repository is required: your app's image, with clusterio installed" .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -33,6 +40,22 @@ spec:
               value: {{ include "clusterio.peers" . | quote }}
             - name: CLUSTERIO_DATA
               value: /data
+            {{- if .Values.scaling.enabled }}
+            - name: CLUSTERIO_KUBERNETES
+              value: "1"
+            - name: CLUSTERIO_STATEFULSET
+              value: {{ include "clusterio.fullname" . }}
+            - name: CLUSTERIO_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: CLUSTERIO_MEMBERS
+              value: {{ .Values.members | quote }}
+            - name: CLUSTERIO_PORT
+              value: {{ .Values.port | quote }}
+            - name: CLUSTERIO_CLUSTER_DOMAIN
+              value: {{ .Values.clusterDomain | quote }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

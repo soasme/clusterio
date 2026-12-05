@@ -138,6 +138,7 @@ class Cluster:
         self._readers: builtins.list[sqlite3.Connection] = []
         self._halted = False  # stopped applying the log: it still stores and votes
         self._failed = False  # stopped taking part in Raft at all, after a failed step
+        self._removed = False  # a member told it it was removed, which it never applies itself
         self._snapshotting = False  # a snapshot is being made, on a thread of its own
         self._closed = False
         self._watchers: builtins.set[Callable[[], None]] = builtins.set()  # called after each apply, and on close
@@ -270,7 +271,8 @@ class Cluster:
         snapshot, which the log no longer holds. On a leader, ``heard`` gives the seconds since
         each peer last answered. ``halted`` is True once the node has
         stopped applying the log (it still stores and votes), and ``failed``
-        once it has stopped altogether; each after an error it logged.
+        once it has stopped altogether; each after an error it logged. ``removed`` is True once a member told
+        this node it was removed from the members, which it never learns from the log.
         """
         if store.applying() is not None:
             raise RuntimeError("a transaction cannot read status(): it differs from node to node")
@@ -294,6 +296,7 @@ class Cluster:
                 "halted": self._halted,
                 "failed": self._failed,
                 "closed": self._closed,
+                "removed": self._removed,
             }
 
         if not self._loop.is_running() or threading.current_thread() is self._thread:  # nothing changes it meanwhile
@@ -570,9 +573,20 @@ class Cluster:
             self._failed = self._halted = True
 
     def _receive(self, message: builtins.dict[str, Any]) -> None:
+        source = message.get("source")
+        if message.get("type") == "removed":
+            index = message.get("index")
+            if type(index) is int and self._member_since() < index:
+                self._removed = True
+            return
+        if type(source) is str and source not in self.raft.members and source not in self._followers:
+            index = store.removed(self.store.conn).get(source)
+            if index is not None and self.transport:  # it was removed, and has not heard: tell it
+                self.transport.send(
+                    {"type": "removed", "term": self.raft.term, "source": self.node, "dest": source, "index": index}
+                )
         if message.get("type") == "forward":
             entry = message.get("entry")
-            source = message.get("source")
             known = source in self.peers or source in self.raft.members or source in self._followers
             if type(entry) is str and known and store.parse_entry(entry) is not None:
                 self._send(self.raft.propose([entry]) or [])
@@ -588,6 +602,16 @@ class Cluster:
                     if not future.done():
                         self._forward(rid, entry, future)
         self._apply()
+
+    def _member_since(self) -> int:
+        """The index of the newest configuration this node holds that names it: -1 if none does."""
+        n = self.raft.node
+        for i in range(len(n.configs) - 1, -1, -1):
+            if self.node in n.configs[i]:
+                return n.base_index + 1 + i
+        if self.node in n.base_config:
+            return n.base_index
+        return 0 if self.node in n.members and not n.base_config else -1
 
     def _submit(self, rid: str, entry: str, future: concurrent.futures.Future[Any]) -> None:
         self._forward(rid, entry, future)

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from test_cluster import Nodes, eventually, free_ports
 
-from clusterio import Cluster, Unavailable, raft, replica
+from clusterio import Cluster, Unavailable, raft, replica, store
 
 
 def join(nodes: Nodes, name: str, address: str) -> Cluster:
@@ -455,6 +455,27 @@ def test_a_removed_member_comes_back_from_new_data_added_again(tmp_path: Path) -
         nodes.nodes["a"].add_member("c", address)
         eventually(lambda: back.dict("d").get("while away") == 1)
         eventually(lambda: all(n.status()["members"] == ["a", "b", "c"] for n in nodes.nodes.values()))
+        # A member that lags, and has applied only the removal, tells it so: it holds a newer change, and stays.
+        assert store.removed(nodes.nodes["a"].store.conn) == {}  # added again: no longer removed
+        back._loop.call_soon_threadsafe(back._receive, {"type": "removed", "source": "a", "dest": "c", "index": 3})
+        time.sleep(0.2)
+        assert back.status()["removed"] is False
+    finally:
+        nodes.close()
+
+
+def test_a_member_removed_hears_so_from_a_member_once_the_change_commits(tmp_path: Path) -> None:
+    """It is sent nothing more, so never applies the change: it stands for election, and a member answers."""
+    nodes = Nodes(tmp_path)
+    try:
+        nodes.leader()
+        c = nodes.nodes["c"]
+        assert c.status()["removed"] is False
+        nodes.nodes["a"].remove_member("c")
+        assert store.removed(nodes.nodes["a"].store.conn) == {"c": nodes.nodes["a"].status()["applied"]}
+        eventually(lambda: c.status()["removed"], timeout=15)
+        assert "c" in c.status()["members"]  # what its own log holds
+        assert nodes.nodes["a"].status()["removed"] is False
     finally:
         nodes.close()
 

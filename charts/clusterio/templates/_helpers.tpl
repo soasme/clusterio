@@ -20,3 +20,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- join "," $peers -}}
 {{- end -}}
+
+{{/* The pods: replicas if set, else the first members. */}}
+{{- define "clusterio.replicas" -}}
+{{- if kindIs "invalid" .Values.replicas -}}{{ int .Values.members }}{{- else -}}{{ int .Values.replicas }}{{- end -}}
+{{- end -}}

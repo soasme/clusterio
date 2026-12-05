@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from clusterio.cluster import check_name, parse_peers
+from clusterio.kubernetes import from_environment
 
 CHART = Path(__file__).parent.parent / "charts" / "clusterio"
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
@@ -70,3 +71,32 @@ def test_a_chart_without_an_image_or_members_is_refused() -> None:
         assert done.returncode != 0
     lint = subprocess.run(["helm", "lint", str(CHART), "--set", "image.repository=myapp"], capture_output=True)
     assert lint.returncode == 0, lint.stdout
+
+
+def test_scaling_gives_the_pods_their_statefulset_and_leave_to_read_only_it() -> None:
+    docs = render("replicas=5", "members=3")
+    stateful = docs["StatefulSet"]
+    assert stateful["spec"]["replicas"] == 5
+    assert len(parse_peers(env(stateful)["CLUSTERIO_PEERS"])) == 3  # the first members name the cluster
+    variables = {k: v for k, v in env(stateful).items() if k != "CLUSTERIO_PEERS"}
+    environ = {k: v for k, v in variables.items() if isinstance(v, str)}
+    environ["CLUSTERIO_NAMESPACE"] = "prod"
+    assert variables["CLUSTERIO_NAMESPACE"] == {"fieldRef": {"fieldPath": "metadata.namespace"}}
+    sts = from_environment(environ)
+    assert sts is not None and (sts.name, sts.first, sts.port) == ("demo-clusterio", 3, 7000)
+    assert sts.address("demo-clusterio-4") == "demo-clusterio-4.demo-clusterio.prod.svc.cluster.local:7000"
+    pod = stateful["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == docs["ServiceAccount"]["metadata"]["name"]
+    assert docs["Role"]["rules"] == [
+        {"apiGroups": ["apps"], "resources": ["statefulsets"], "resourceNames": ["demo-clusterio"], "verbs": ["get"]}
+    ]
+    assert docs["RoleBinding"]["roleRef"]["name"] == docs["Role"]["metadata"]["name"]
+
+
+def test_without_scaling_the_pods_are_the_first_members_and_need_no_account() -> None:
+    docs = render("scaling.enabled=false")
+    assert "ServiceAccount" not in docs and "Role" not in docs
+    assert "CLUSTERIO_KUBERNETES" not in env(docs["StatefulSet"])
+    args = ["--set", "image.repository=myapp", "--set", "scaling.enabled=false", "--set", "replicas=5"]
+    done = subprocess.run(["helm", "template", "demo", str(CHART), *args], capture_output=True, text=True)
+    assert done.returncode != 0 and "scaling.enabled" in done.stderr

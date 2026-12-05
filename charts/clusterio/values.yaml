@@ -11,6 +11,18 @@ app: app:main
 # number for the cluster's life, as every node needs the same CLUSTERIO_PEERS.
 members: 3
 
+# The pods: members to begin with. Scale the StatefulSet, here or with
+# kubectl scale, and the members follow: the leader adds each new pod, and
+# a pod scaled away removes itself as it stops. Keep a majority of the
+# members running as you scale down: take away fewer than half at a time.
+replicas: null
+
+# Members that follow the StatefulSet's replicas: the pods read the
+# StatefulSet through the Kubernetes API, with a service account the chart
+# makes, allowed only that.
+scaling:
+  enabled: true
+
 port: 7000
 clusterDomain: cluster.local
 

@@ -107,10 +107,11 @@ clusterio.remove_member("d")
 The remaining members count from the moment the leader appends the change.
 A leader that removes itself leads until the change commits, counting the
 others only, then steps down, and one of the others is elected. The removed
-node is sent nothing more, so it never hears that it was removed: it stands
-for election, and members that hear from a leader ignore it. Stop it. To
-bring it back, start it from new data, with `CLUSTERIO_JOIN=1`, and add it
-again. Removing a node that is not a member does nothing; the last member
+node is sent nothing more, so it never applies the change: it stands for
+election, and members that hear from a leader ignore it, and tell it it was
+removed, once the change has committed. Its `status()["removed"]` turns
+True then. Stop it. To bring it back, start it from new data, with
+`CLUSTERIO_JOIN=1`, and add it again. Removing a node that is not a member does nothing; the last member
 cannot be removed.
 
 ## Followers

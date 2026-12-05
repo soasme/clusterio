@@ -49,3 +49,18 @@ jobs:
       - run: uv sync
       - run: make spec-one MODEL=${{ matrix.model }}
 
+
+  # The Helm chart on a Kubernetes cluster in Docker: members follow the StatefulSet as it scales.
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build --wheel
+      - run: docker build -t clusterio-kind:ci -f tests/kind/Dockerfile .
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: kind
+      - run: kind load docker-image clusterio-kind:ci
+      - run: tests/kind/scaling.sh

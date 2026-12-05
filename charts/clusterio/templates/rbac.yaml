@@ -1,0 +1,35 @@
+{{- if .Values.scaling.enabled }}
+# The pods read their StatefulSet's replicas, and nothing else: members follow them.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "clusterio.fullname" . }}
+  labels:
+    {{- include "clusterio.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "clusterio.fullname" . }}
+  labels:
+    {{- include "clusterio.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: [{{ include "clusterio.fullname" . | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "clusterio.fullname" . }}
+  labels:
+    {{- include "clusterio.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "clusterio.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "clusterio.fullname" . }}
+{{- end }}
