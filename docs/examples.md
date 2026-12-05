@@ -28,11 +28,10 @@ ids, `counter` for stats, `lru_cache` so each text is counted once for the
 cluster, `executor` for the work, `condition` to wait for a report, and
 `schedule` for a sweep that runs once a minute on one node.
 
-A task runs at most once, so the app does what an app on an executor must:
-`record` stores a report in one transaction, once, so a task can run
-again; a task whose node died mid-run fails with `BrokenExecutor`, and is
-submitted again; and the sweep submits again reports whose submitter died
-with its node.
+Its tasks run again when their node dies mid-run, with `retries`, so a
+task may run twice: `record` stores a report in one transaction, once,
+which makes that safe. A task submitted by a node that died is dropped, so
+the sweep submits again the reports left pending.
 
 ```sh
 $ PORT=8080 clusterio run examples/reports.py:serve      # on every node

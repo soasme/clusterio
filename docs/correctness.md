@@ -148,7 +148,8 @@ an entry's time does.
 | --- | --- | --- |
 | `lock`, `semaphore` | never more holders than permits; every grant a fresh, higher fencing token | 9,246; 21,773 |
 | `condition` | a waiter is waiting or woken; a wake goes to a live waiter; no wake is lost while a waiter waits | 178,655 |
-| `tasks` | a task runs at most once, on one worker, whatever dies or lapses; a cancelled task never ran; an outcome is its runner's, and stays | 704,896 |
+| `tasks` | without retries, a task runs at most once, on one worker, whatever dies or lapses; a cancelled task never ran; an outcome is its latest run's, and stays | 284,496 |
+| `retried_tasks` | with a retry, a task runs at most twice, and fails only once it is spent; a stale run records nothing | 13,632 |
 
 The condition model found a lost wakeup: a waiter woken, then paused past
 its lease, lost its wake, and a live waiter slept on. A wake now passes to

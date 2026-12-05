@@ -172,3 +172,49 @@ def test_the_tasks_of_a_submitter_that_died_are_dropped_and_never_run(tmp_path: 
     finally:
         RELEASE.set()
         nodes.close()
+
+
+STARTS: list[str] = []
+
+
+def block_first_run() -> str:
+    """Blocks on its first run, as if its node died mid-run; later runs return."""
+    with GUARD:
+        STARTS.append(threading.current_thread().name.split("-")[1])
+        first = len(STARTS) == 1
+    if first:
+        RELEASE.wait(30)
+    return "ran again"
+
+
+def test_with_retries_a_task_whose_node_dies_runs_again_on_another(tmp_path: Path) -> None:
+    RELEASE.clear()
+    STARTS.clear()
+    nodes = Nodes(tmp_path)
+    try:
+        nodes.leader()
+        Executor(nodes.nodes["b"]._self, "retried", max_workers=1, ttl=1.0, retries=1)
+        submitter = Executor(nodes.nodes["a"]._self, "retried", max_workers=0, ttl=1.0, retries=1)
+        future = submitter.submit(block_first_run)
+        eventually(lambda: STARTS == ["b"])
+        Executor(nodes.nodes["c"]._self, "retried", max_workers=1, ttl=1.0, retries=1)
+        nodes.stop("b")  # mid-run: its lease lapses, and the task is pending again
+        assert future.result(timeout=20) == "ran again"
+        assert STARTS == ["b", "c"]
+        submitter.shutdown()
+    finally:
+        RELEASE.set()
+        nodes.close()
+
+
+def test_a_task_that_ran_cannot_be_cancelled_while_pending_again(one: Cluster) -> None:
+    from clusterio.futures import _cancel
+
+    one.dict("clusterio.tasks:again")["t"] = {"state": "pending", "run": 1, "order": 1}  # lapsed, to run again
+    assert one.transaction(_cancel)("again", "t") is False
+    assert one.dict("clusterio.tasks:again")["t"]["state"] == "pending"
+
+
+def test_retries_must_be_a_count(one: Cluster) -> None:
+    with pytest.raises(ValueError, match="retries"):
+        one.executor("bad", max_workers=0, retries=-1)

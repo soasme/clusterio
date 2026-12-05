@@ -77,27 +77,31 @@ def task_abandoned(state: str, submitted_until: int, now: int) -> bool:
     return state != "running" and not lease_held(submitted_until, now)
 
 
-def may_finish(state: str, owner: int, node: int) -> bool:
-    """Whether ``node`` may record a task's outcome: only while it runs there, so a task that lapsed stays failed."""
-    return state == "running" and owner == node
+def may_finish(state: str, run: int, mine: int) -> bool:
+    """Whether the run ``mine`` may record a task's outcome: only while it is the task's run, so a run that lapsed,
+    whose task failed or went to another run, records nothing."""
+    return state == "running" and run == mine
 
 
-def may_renew(state: str, owner: int, node: int, until: int, now: int) -> bool:
-    return may_finish(state, owner, node) and lease_held(until, now)
+def may_renew(state: str, run: int, mine: int, until: int, now: int) -> bool:
+    return may_finish(state, run, mine) and lease_held(until, now)
 
 
-def may_cancel(state: str) -> bool:
-    """Whether a task can be cancelled: only before a worker takes it."""
-    return state == "pending" or state == "cancelled"
+def may_cancel(state: str, run: int) -> bool:
+    """Whether a task can be cancelled: only before a worker first takes it, so a cancelled task never ran, even a
+    task pending again to run once more."""
+    return (state == "pending" and run == 0) or state == "cancelled"
 
 
 def final(state: str) -> bool:
     return state == "done" or state == "failed" or state == "cancelled"
 
 
-def after_lapse(state: str, until: int, submitted_until: int, now: int) -> str:
-    """A task's state once settled at ``now``: failed if its lease lapsed, "none" if its submitter is gone."""
-    settled = "failed" if task_lapses(state, until, now) else state
+def after_lapse(state: str, until: int, submitted_until: int, now: int, retries: int) -> str:
+    """A task's state once settled at ``now``: if its lease lapsed, pending again while it has ``retries`` left,
+    else failed; "none" if its submitter is gone."""
+    lapsed = "pending" if retries > 0 else "failed"
+    settled = lapsed if task_lapses(state, until, now) else state
     return "none" if task_abandoned(settled, submitted_until, now) else settled
 
 
@@ -113,9 +117,10 @@ def oldest_pending(state: dict[int, TaskState], order: dict[int, int], t: int) -
     return state[t] == "pending" and all(state[u] != "pending" or order[t] <= order[u] for u in state)
 
 
-# An executor's tasks: one submitter, ``workers`` nodes that claim and run them, each task submitted once. Ghost
-# ``runs`` counts the times each task started running, on any node; ``outcome_by`` is the node whose outcome a
-# task's record holds.
+# An executor's tasks: one submitter, ``workers`` nodes that claim and run them, each task submitted once, with
+# ``retries``. ``run`` is the number of a task's latest run, which the record holds, and ``working`` the run each
+# worker believes it runs of each task (0: none), which lags the record when its lease lapsed. ``left`` is a task's
+# retries left. Ghost ``outcome_run`` is the run whose outcome a task's record holds.
 
 
 @spec(
@@ -123,31 +128,38 @@ def oldest_pending(state: dict[int, TaskState], order: dict[int, int], t: int) -
         lambda s: (
             s.now == 0
             and s.state == {t: "none" for t in ids(s.tasks)}
-            and s.owner == {t: 0 for t in ids(s.tasks)}
+            and s.run == {t: 0 for t in ids(s.tasks)}
             and s.until == {t: 0 for t in ids(s.tasks)}
             and s.order == {t: 0 for t in ids(s.tasks)}
+            and s.left == {t: s.retries for t in ids(s.tasks)}
             and s.submitted_until == 0
             and s.submitters == 1
             and s.alive == {i: True for i in ids(s.workers)}
-            and s.working == {i: frozenset() for i in ids(s.workers)}
+            and s.working == {i: {t: 0 for t in ids(s.tasks)} for i in ids(s.workers)}
             and s.submitted == frozenset()
-            and s.runs == {t: 0 for t in ids(s.tasks)}
-            and s.outcome_by == {t: 0 for t in ids(s.tasks)}
+            and s.outcome_run == {t: 0 for t in ids(s.tasks)}
         )
     ),
-    # No task runs twice, on one node or two, whatever dies, pauses or lapses.
-    at_most_once=Invariant(lambda s: all(s.runs[t] <= 1 for t in ids(s.tasks))),
-    # No two workers believe they run the same task.
-    one_runner=Invariant(lambda s: all(sum(1 for i in ids(s.workers) if t in s.working[i]) <= 1 for t in ids(s.tasks))),
-    # A cancelled task never ran, and a running one is running for the first time.
+    # A task runs at most once more than its retries, whatever dies, pauses or lapses: once, without retries.
+    runs_bounded=Invariant(lambda s: all(s.run[t] <= 1 + s.retries for t in ids(s.tasks))),
+    # Without retries, no two workers run the same task, even one whose lease lapsed.
+    one_runner=Invariant(
+        lambda s: implies(
+            s.retries == 0,
+            all(sum(1 for i in ids(s.workers) if s.working[i][t] != 0) <= 1 for t in ids(s.tasks)),
+        )
+    ),
+    # A cancelled task never ran.
     cancelled_never_ran=Invariant(
-        lambda s: all(implies(s.state[t] == "cancelled", s.runs[t] == 0) for t in ids(s.tasks))
+        lambda s: all(implies(s.state[t] == "cancelled", s.run[t] == 0) for t in ids(s.tasks))
     ),
-    # A task done was done by the node that ran it, not by one whose lease lapsed and another's.
-    done_by_its_runner=Invariant(
-        lambda s: all(
-            implies(s.state[t] == "done", s.runs[t] == 1 and s.outcome_by[t] == s.owner[t]) for t in ids(s.tasks)
-        )
+    # A task done was done by its latest run, not by one that lapsed.
+    done_by_its_run=Invariant(
+        lambda s: all(implies(s.state[t] == "done", s.outcome_run[t] == s.run[t]) for t in ids(s.tasks))
+    ),
+    # A task fails for its node only once its retries are spent.
+    failed_after_retries=Invariant(
+        lambda s: all(implies(s.state[t] == "failed", s.left[t] == 0) for t in ids(s.tasks))
     ),
     # A task's outcome, once recorded, stays until its record goes.
     outcomes_stay=ActionInvariant(
@@ -161,18 +173,19 @@ class TaskSpec(Protocol):
     workers: Constant[int]
     tasks: Constant[int]
     ttl: Constant[int]
+    retries: Constant[int]
     now: State[int]
     state: State[dict[int, TaskState]]
-    owner: State[dict[int, int]]
+    run: State[dict[int, int]]
     until: State[dict[int, int]]
     order: State[dict[int, int]]
+    left: State[dict[int, int]]
     submitted_until: State[int]
     submitters: State[int]  # 1 while the submitter lives, 0 once it died
     alive: State[dict[int, bool]]
-    working: State[dict[int, frozenset[int]]]
+    working: State[dict[int, dict[int, int]]]
     submitted: Ghost[frozenset[int]]
-    runs: Ghost[dict[int, int]]
-    outcome_by: Ghost[dict[int, int]]
+    outcome_run: Ghost[dict[int, int]]
 
     def tick(self) -> Annotated[None, Action(lambda s: prime(s.now) == s.now + 1)]: ...
 
@@ -205,7 +218,7 @@ class TaskSpec(Protocol):
         self, t: int
     ) -> Annotated[
         None,
-        Requires(lambda s, t: t in ids(s.tasks) and s.submitters == 1 and may_cancel(s.state[t])),
+        Requires(lambda s, t: t in ids(s.tasks) and s.submitters == 1 and may_cancel(s.state[t], s.run[t])),
         Action(lambda s, t: prime(s.state) == {**s.state, t: "cancelled"}),
     ]: ...
 
@@ -229,16 +242,19 @@ class TaskSpec(Protocol):
         None,
         Requires(
             lambda s, i, t: (
-                i in ids(s.workers) and t in ids(s.tasks) and s.alive[i] and oldest_pending(s.state, s.order, t)
+                i in ids(s.workers)
+                and t in ids(s.tasks)
+                and s.alive[i]
+                and s.working[i][t] == 0
+                and oldest_pending(s.state, s.order, t)
             )
         ),
         Action(
             lambda s, i, t: (
                 prime(s.state) == {**s.state, t: "running"}
-                and prime(s.owner) == {**s.owner, t: i}
+                and prime(s.run) == {**s.run, t: s.run[t] + 1}
                 and prime(s.until) == {**s.until, t: s.now + s.ttl}
-                and prime(s.working) == {**s.working, i: s.working[i] | {t}}
-                and prime(s.runs) == {**s.runs, t: s.runs[t] + 1}
+                and prime(s.working) == {**s.working, i: {**s.working[i], t: s.run[t] + 1}}
             )
         ),
     ]: ...
@@ -250,9 +266,10 @@ class TaskSpec(Protocol):
         Requires(
             lambda s, i, t: (
                 i in ids(s.workers)
-                and t in s.working[i]
+                and t in ids(s.tasks)
                 and s.alive[i]
-                and may_renew(s.state[t], s.owner[t], i, s.until[t], s.now)
+                and s.working[i][t] != 0
+                and may_renew(s.state[t], s.run[t], s.working[i][t], s.until[t], s.now)
             )
         ),
         Action(lambda s, i, t: prime(s.until) == {**s.until, t: s.now + s.ttl}),
@@ -262,13 +279,18 @@ class TaskSpec(Protocol):
         self, i: int, t: int
     ) -> Annotated[
         None,
-        Requires(lambda s, i, t: i in ids(s.workers) and t in s.working[i] and s.alive[i]),
+        Requires(lambda s, i, t: i in ids(s.workers) and t in ids(s.tasks) and s.alive[i] and s.working[i][t] != 0),
         Action(
             lambda s, i, t: (
-                prime(s.working) == {**s.working, i: s.working[i] - {t}}
-                and prime(s.state) == ({**s.state, t: "done"} if may_finish(s.state[t], s.owner[t], i) else s.state)
-                and prime(s.outcome_by)
-                == ({**s.outcome_by, t: i} if may_finish(s.state[t], s.owner[t], i) else s.outcome_by)
+                prime(s.working) == {**s.working, i: {**s.working[i], t: 0}}
+                and prime(s.state)
+                == ({**s.state, t: "done"} if may_finish(s.state[t], s.run[t], s.working[i][t]) else s.state)
+                and prime(s.outcome_run)
+                == (
+                    {**s.outcome_run, t: s.working[i][t]}
+                    if may_finish(s.state[t], s.run[t], s.working[i][t])
+                    else s.outcome_run
+                )
             )
         ),
     ]: ...
@@ -279,7 +301,10 @@ class TaskSpec(Protocol):
         None,
         Requires(lambda s, i: i in ids(s.workers) and s.alive[i]),
         Action(
-            lambda s, i: prime(s.alive) == {**s.alive, i: False} and prime(s.working) == {**s.working, i: frozenset()}
+            lambda s, i: (
+                prime(s.alive) == {**s.alive, i: False}
+                and prime(s.working) == {**s.working, i: {t: 0 for t in ids(s.tasks)}}
+            )
         ),
     ]: ...
 
@@ -300,7 +325,17 @@ class TaskSpec(Protocol):
         Action(
             lambda s: (
                 prime(s.state)
-                == {t: after_lapse(s.state[t], s.until[t], s.submitted_until, s.now) for t in ids(s.tasks)}
+                == {t: after_lapse(s.state[t], s.until[t], s.submitted_until, s.now, s.left[t]) for t in ids(s.tasks)}
+                and prime(s.left)
+                == {
+                    t: (
+                        s.left[t] - 1
+                        if s.state[t] == "running"
+                        and after_lapse(s.state[t], s.until[t], s.submitted_until, s.now, s.left[t]) == "pending"
+                        else s.left[t]
+                    )
+                    for t in ids(s.tasks)
+                }
             )
         ),
     ]: ...

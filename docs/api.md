@@ -139,12 +139,12 @@ add in one step; operators and `most_common` read a snapshot.
 The sequence called `name`: a `Count`, an iterator as `itertools.count`
 whose `next` gives each number to one caller, on any node.
 
-### clusterio.executor(name="default", max_workers=None)
+### clusterio.executor(name="default", max_workers=None, *, retries=0)
 
 An `Executor`, a `concurrent.futures.Executor` whose workers are the
 `max_workers` threads of each node that made one of the name; `submit`
 returns a `concurrent.futures.Future`. A task runs at most once; one whose
-node dies fails with `BrokenExecutor`. See [Running tasks](futures.md).
+node dies fails with `BrokenExecutor`, or runs again while it has `retries`. See [Running tasks](futures.md).
 
 ### clusterio.aio
 

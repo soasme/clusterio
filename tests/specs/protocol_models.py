@@ -11,7 +11,7 @@ from clusterio.protocols import ConditionSpec, LeaseSpec, TaskSpec
 # worker whose steps do not come); the submitter dies; leases lapse while their holder still runs.
 tasks = Model(
     TaskSpec,
-    constants={"workers": 2, "tasks": 2, "ttl": 2},
+    constants={"workers": 2, "tasks": 2, "ttl": 2, "retries": 0},
     domains={int: range(0, 4)},
     state_constraint=lambda s: s.now <= 5,
     check_deadlock=False,
@@ -43,5 +43,15 @@ condition = Model(
     constants={"waiters": 3, "ttl": 2},
     domains={int: range(-1, 4)},
     state_constraint=lambda s: s.now <= 4 and s.next_order <= 6,
+    check_deadlock=False,
+)
+
+# The same with a retry: a task whose node dies or pauses runs again, once, maybe while the first run goes on; only
+# the latest run records its outcome. One task is enough to have two runs at once.
+retried_tasks = Model(
+    TaskSpec,
+    constants={"workers": 2, "tasks": 1, "ttl": 2, "retries": 1},
+    domains={int: range(0, 3)},
+    state_constraint=lambda s: s.now <= 6,
     check_deadlock=False,
 )

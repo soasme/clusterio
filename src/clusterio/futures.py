@@ -11,7 +11,10 @@ module's top level, with JSON arguments and results, as transactions are.
 
 A task runs at most once. Its worker renews a lease on it while it runs; a
 task whose node stops renewing fails with ``BrokenExecutor``, and is not run
-again, since its node may have done part of its work. A submitter renews a
+again, since its node may have done part of its work. With ``retries``, it
+runs again instead, up to that many times more: for tasks safe to run twice,
+which may then run twice at once, on a node that paused and on the next.
+Each run has a number, and only the task's last run records its outcome. A submitter renews a
 lease too, while it waits on futures: once it lapses, its tasks not running
 are dropped, and the records of the rest once they finish.
 """
@@ -61,11 +64,27 @@ def _submitters(name: str) -> Dict:
 
 
 def _submit(
-    name: str, task: str, by: str, ttl: float, fn: str, args: builtins.list[Any], kwargs: builtins.dict[str, Any]
+    name: str,
+    task: str,
+    by: str,
+    ttl: float,
+    fn: str,
+    args: builtins.list[Any],
+    kwargs: builtins.dict[str, Any],
+    retries: int = 0,
 ) -> None:
     tasks = _tasks(name)
     order = 1 + max((t["order"] for t in tasks.values()), default=0)
-    tasks[task] = {"fn": fn, "args": args, "kwargs": kwargs, "order": order, "by": by, "state": "pending"}
+    tasks[task] = {
+        "fn": fn,
+        "args": args,
+        "kwargs": kwargs,
+        "order": order,
+        "by": by,
+        "state": "pending",
+        "run": 0,
+        "retries": retries,
+    }
     _submitters(name)[by] = _now() + ttl
 
 
@@ -76,13 +95,19 @@ def _attend(name: str, by: str, ttl: float) -> None:
 
 
 def _lapse(name: str) -> None:
-    """Fail the running tasks whose node stopped renewing them, and drop those whose submitter is gone."""
+    """Settle the running tasks whose node stopped renewing them, and drop those whose submitter is gone.
+
+    A task that lapsed runs again while it has retries left, else fails.
+    """
     tasks, submitters = _tasks(name), _submitters(name)
     now = _now()
     for task, t in builtins.list(tasks.items()):
-        state = protocols.after_lapse(t["state"], t.get("until", 0), submitters.get(t.get("by"), 0), now)  # ty: ignore[invalid-argument-type]
+        retries = t.get("retries", 0)
+        state = protocols.after_lapse(t["state"], t.get("until", 0), submitters.get(t.get("by"), 0), now, retries)  # ty: ignore[invalid-argument-type]
         if state == "none":
             del tasks[task]
+        elif state == "pending" and t["state"] == "running":  # lapsed, to run again
+            tasks[task] = {**t, "state": "pending", "retries": retries - 1}
         elif state != t["state"]:  # lapsed: failed
             tasks[task] = {**t, "state": state, "error": builtins.list(_lost(t["node"]))}
     waiting = {t.get("by") for t in tasks.values()}
@@ -96,7 +121,7 @@ def _lost(node: str) -> tuple[str, str, builtins.list[Any]]:
 
 
 def _claim(name: str, node: str, ttl: float) -> builtins.list[Any] | None:
-    """The oldest pending task, now running on ``node``: [id, fn, args, kwargs]; None if there is none."""
+    """The oldest pending task, now running on ``node``: [id, fn, args, kwargs, run]; None if there is none."""
     _lapse(name)
     tasks = _tasks(name)
     pending = [(t["order"], task) for task, t in tasks.items() if t["state"] == "pending"]
@@ -104,25 +129,27 @@ def _claim(name: str, node: str, ttl: float) -> builtins.list[Any] | None:
         return None
     task = min(pending)[1]
     t = tasks[task]
-    tasks[task] = {**t, "state": "running", "node": node, "until": _now() + ttl}
-    return [task, t["fn"], t["args"], t["kwargs"]]
+    run = t.get("run", 0) + 1
+    tasks[task] = {**t, "state": "running", "node": node, "until": _now() + ttl, "run": run}
+    return [task, t["fn"], t["args"], t["kwargs"], run]
 
 
-def _renew(name: str, node: str, running: builtins.list[str], ttl: float) -> None:
+def _renew(name: str, node: str, running: builtins.list[builtins.list[Any]], ttl: float) -> None:
+    """Extend the leases of the ``[task, run]`` running on ``node``."""
     tasks = _tasks(name)
     now = _now()
-    for task in running:
+    for task, run in running:
         t = tasks.get(task)
-        if t is not None and protocols.may_renew(t["state"], t["node"], node, t["until"], now):  # ty: ignore[invalid-argument-type]
+        if t is not None and protocols.may_renew(t["state"], t.get("run", 0), run, t["until"], now):  # ty: ignore[invalid-argument-type]
             tasks[task] = {**t, "until": now + ttl}
     _lapse(name)
 
 
-def _finish(name: str, node: str, task: str, result: builtins.list[Any]) -> None:
-    """Record ``[True, value]`` or ``[False, error]``, unless the task lapsed and failed meanwhile."""
+def _finish(name: str, node: str, task: str, run: int, result: builtins.list[Any]) -> None:
+    """Record ``[True, value]`` or ``[False, error]`` of run ``run``, unless it lapsed meanwhile."""
     tasks = _tasks(name)
     t = tasks.get(task)
-    if t is None or not protocols.may_finish(t["state"], t["node"], node):  # ty: ignore[invalid-argument-type]
+    if t is None or not protocols.may_finish(t["state"], t.get("run", 0), run):
         return
     ok, value = result
     tasks[task] = {**t, "state": "done", "result": value} if ok else {**t, "state": "failed", "error": value}
@@ -133,7 +160,7 @@ def _cancel(name: str, task: str) -> bool:
     """Cancel the task if it has not started: whether it was cancelled."""
     tasks = _tasks(name)
     t = tasks.get(task)
-    if t is None or not protocols.may_cancel(t["state"]):
+    if t is None or not protocols.may_cancel(t["state"], t.get("run", 0)):
         return False
     tasks[task] = {**t, "state": "cancelled"}
     return True
@@ -201,11 +228,21 @@ class Executor(concurrent.futures.Executor):
     the submitter can make it again, else a ``RuntimeError`` saying what it was.
     """
 
-    def __init__(self, cluster: Getter, name: str = "default", max_workers: int | None = None, ttl: float = TTL):
+    def __init__(
+        self,
+        cluster: Getter,
+        name: str = "default",
+        max_workers: int | None = None,
+        ttl: float = TTL,
+        retries: int = 0,
+    ):
         if max_workers is None:
             max_workers = min(32, (os.cpu_count() or 1) + 4)
         if isinstance(max_workers, bool) or not isinstance(max_workers, int) or max_workers < 0:
             raise ValueError("max_workers must be 0 or more")
+        if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
+            raise ValueError("retries must be 0 or more")
+        self.retries = retries
         self._cluster = cluster
         self.name = _name(name)
         self.max_workers = max_workers
@@ -217,7 +254,7 @@ class Executor(concurrent.futures.Executor):
         self._reap = Transaction(_lapse, cluster)
         self._id = secrets.token_hex(8)
         self._futures: builtins.dict[str, _Future] = {}
-        self._running: builtins.set[str] = builtins.set()
+        self._running: builtins.set[tuple[str, int]] = builtins.set()
         self._guard = threading.Lock()
         self._stop = threading.Event()
         self._shutdown = False
@@ -240,7 +277,9 @@ class Executor(concurrent.futures.Executor):
         task = secrets.token_hex(8)
         node = self._cluster()
         future = _Future(self, task, node)
-        Transaction(_submit, node._self)(self.name, task, self._id, self.ttl, name, builtins.list(args), kwargs)
+        Transaction(_submit, node._self)(
+            self.name, task, self._id, self.ttl, name, builtins.list(args), kwargs, self.retries
+        )
         with self._guard:  # once applied here, so the watcher finds its record, or knows it was dropped
             self._futures[task] = future
         return future
@@ -318,11 +357,11 @@ class Executor(concurrent.futures.Executor):
         """Whether, by this node's clock, a task lapsed or was abandoned: worth a write to settle it."""
         now = time.time()
         submitters = Dict(node._self, f"clusterio.submitters:{self.name}").copy()
-        return any(
-            protocols.after_lapse(t["state"], t.get("until", 0), submitters.get(t.get("by"), 0), now)  # ty: ignore[invalid-argument-type]
-            != t["state"]
-            for t in tasks.values()
-        )
+        for t in tasks.values():
+            until, by, retries = t.get("until", 0), submitters.get(t.get("by"), 0), t.get("retries", 0)
+            if protocols.after_lapse(t["state"], until, by, now, retries) != t["state"]:  # ty: ignore[invalid-argument-type]
+                return True
+        return False
 
     def _settle(self, task: str, t: builtins.dict[str, Any] | None) -> None:
         with self._guard:
@@ -361,15 +400,15 @@ class Executor(concurrent.futures.Executor):
                 continue
             if claimed is None:  # another worker took it
                 continue
-            task, fn, args, kwargs = claimed
+            task, fn, args, kwargs, run = claimed
             with self._guard:
-                self._running.add(task)
+                self._running.add((task, run))
             try:
                 result = self._run(fn, args, kwargs)
-                self._quietly(self._finish, self.name, node, task, result)
+                self._quietly(self._finish, self.name, node, task, run, result)
             finally:
                 with self._guard:
-                    self._running.discard(task)
+                    self._running.discard((task, run))
 
     def _pending(self) -> bool:
         return self._stop.is_set() or any(t["state"] == "pending" for t in self._tasks.values())
@@ -393,7 +432,7 @@ class Executor(concurrent.futures.Executor):
         node = self._cluster().node
         while not self._stop.wait(self.ttl / 3) or self._running:
             with self._guard:
-                running = builtins.list(self._running)
+                running = [builtins.list(r) for r in self._running]
             if running:
                 self._quietly(self._renew, self.name, node, running, self.ttl)
             else:
@@ -411,13 +450,20 @@ class Executor(concurrent.futures.Executor):
             log.debug("executor %s could not write", self.name, exc_info=True)
 
     def __repr__(self) -> str:
-        return f"clusterio.executor({self.name!r}, max_workers={self.max_workers})"
+        retries = f", retries={self.retries}" if self.retries else ""
+        return f"clusterio.executor({self.name!r}, max_workers={self.max_workers}{retries})"
 
 
-def executor(name: str = "default", max_workers: int | None = None, *, cluster: Cluster | None = None) -> Executor:
-    """The executor ``name``: this node's ``max_workers`` workers for it, and a ``submit`` that reaches all."""
+def executor(
+    name: str = "default", max_workers: int | None = None, *, retries: int = 0, cluster: Cluster | None = None
+) -> Executor:
+    """The executor ``name``: this node's ``max_workers`` workers for it, and a ``submit`` that reaches all.
+
+    With ``retries``, a task whose node dies mid-run runs again, up to that many times more: for tasks safe to run
+    twice. Without, a task runs at most once.
+    """
     if cluster is not None:
-        return Executor(cluster._self, name, max_workers)
+        return Executor(cluster._self, name, max_workers, retries=retries)
     from .cluster import default
 
-    return Executor(default, name, max_workers)
+    return Executor(default, name, max_workers, retries=retries)

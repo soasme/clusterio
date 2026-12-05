@@ -216,11 +216,11 @@ class Cluster:
     def deque(self, name: str, maxlen: int | None = None) -> Deque:
         return Deque(self._self, name, maxlen)
 
-    def executor(self, name: str = "default", max_workers: int | None = None) -> Executor:
+    def executor(self, name: str = "default", max_workers: int | None = None, *, retries: int = 0) -> Executor:
         """This node's workers for the executor ``name``, as ``ThreadPoolExecutor``. See ``clusterio.futures``."""
         from .futures import Executor
 
-        return Executor(self._self, name, max_workers)
+        return Executor(self._self, name, max_workers, retries=retries)
 
     def now(self) -> float:
         return now()

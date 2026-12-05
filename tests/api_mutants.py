@@ -456,8 +456,8 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a task claimed stays pending": (
         "futures.py",
-        '    tasks[task] = {**t, "state": "running", "node": node, "until": _now() + ttl}\n',
-        '    tasks[task] = {**t, "node": node, "until": _now() + ttl}\n',
+        '    tasks[task] = {**t, "state": "running", "node": node, "until": _now() + ttl, "run": run}\n',
+        '    tasks[task] = {**t, "node": node, "until": _now() + ttl, "run": run}\n',
         FUTURES,
     ),
     "a task whose node died never fails": (
@@ -466,10 +466,10 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         '    return state == "running" and not lease_held(until, now) and False\n',
         FUTURES,
     ),
-    "a running task is cancelled": (
+    "a task that ran is cancelled": (
         "protocols.py",
+        '    return (state == "pending" and run == 0) or state == "cancelled"\n',
         '    return state == "pending" or state == "cancelled"\n',
-        '    return state != "done"\n',
         FUTURES,
     ),
     "a dead submitter's tasks are kept": (
@@ -482,6 +482,18 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "futures.py",
         "                if not self._pending():  # a read: an idle worker writes nothing\n",
         "                if False:\n",
+        FUTURES,
+    ),
+    "a stale run records its outcome": (
+        "protocols.py",
+        '    return state == "running" and run == mine\n',
+        '    return state == "running"\n',
+        FUTURES,
+    ),
+    "a lapsed task with retries fails": (
+        "protocols.py",
+        '    lapsed = "pending" if retries > 0 else "failed"\n',
+        '    lapsed = "failed"\n',
         FUTURES,
     ),
     "a priority queue gives the highest": (

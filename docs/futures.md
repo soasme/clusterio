@@ -33,7 +33,7 @@ arguments and result are JSON values, as a transaction's are. An exception
 it raises is raised by `result()`, as the same class when the submitting
 node can make it again, else as a `RuntimeError` that names it.
 
-## Once, at most
+## Once, at most, or again on failure
 
 Tasks start in the order they were submitted, each claimed by one worker in
 one step, so none runs twice. `cancel()` takes back a task no worker has
@@ -42,6 +42,21 @@ seconds; if its node dies, or loses the majority, the lease lapses and the
 task fails with `concurrent.futures.BrokenExecutor`. It is not run again,
 since its node may have done part of its work: submit it again if it is
 safe to.
+
+With `retries`, a task whose node dies, or pauses past its lease, runs
+again instead, up to that many times more, and fails with
+`BrokenExecutor` once they are spent:
+
+```py
+pool = clusterio.executor("images", retries=2)  # for tasks safe to run twice
+```
+
+A task run again may run twice at once: on the node that paused, which has
+not yet learned its lease lapsed, and on the next. Each run has a number,
+and only the task's latest run records its outcome; so a task with retries
+must be safe to run twice, as writing a result keyed by the task is. A task
+that ran, even in part, cannot be cancelled, even while it waits to run
+again.
 
 A task's record stays in the data until its submitter has the result.
 While it waits on futures, a submitter renews a lease of its own; if its

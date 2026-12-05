@@ -1,9 +1,9 @@
 """A report service: post a text, a worker on any node counts its words, and any node serves the report.
 
-A task runs at most once: one whose node dies mid-run fails, and its
-submitter runs it again. A report whose submitter died too stays pending, so
-a sweep, once a minute on one node, submits again the reports pending for
-long. Both are safe because ``record`` stores a report once.
+A task whose node dies mid-run runs again, up to three times more. A report
+whose submitter died too stays pending, so a sweep, once a minute on one
+node, submits again the reports pending for long. Both are safe because
+``record`` stores a report once.
 
 clusterio run examples/reports.py:serve     # on every node; PORT=8080 by default
 
@@ -13,7 +13,6 @@ curl localhost:8080/stats
 """
 
 import collections
-import concurrent.futures
 import functools
 import json
 import os
@@ -45,7 +44,7 @@ def record(report_id, result):
 
 
 def make_report(report_id, text):
-    """A task: runs on whichever node's worker takes it; again if that node dies first."""
+    """A task: runs on whichever node's worker takes it; again if that node dies first, or twice at once."""
     record(report_id, count_words(text))
     with ready:
         ready.notify_all()
@@ -53,7 +52,7 @@ def make_report(report_id, text):
 
 @functools.cache
 def submitter():
-    return clusterio.executor("reports", max_workers=0)  # submits; the workers are start()'s
+    return clusterio.executor("reports", max_workers=0, retries=3)  # submits; the workers are start()'s
 
 
 def start(workers=4, cluster=None):
@@ -70,14 +69,7 @@ def submit(text):
 
 
 def run(report_id, text):
-    future = submitter().submit(make_report, report_id, text)
-    future.add_done_callback(lambda f: rerun(f, report_id, text))
-
-
-def rerun(future, report_id, text):
-    """A task runs at most once: one whose node died mid-run fails, and record() makes running it again safe."""
-    if not future.cancelled() and isinstance(future.exception(), concurrent.futures.BrokenExecutor):
-        run(report_id, text)
+    submitter().submit(make_report, report_id, text)
 
 
 def sweep(older_than=60.0):

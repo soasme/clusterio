@@ -60,6 +60,7 @@ jobs:
           - tests/specs/raft_models.py::shrinking
           - tests/specs/raft_models.py::removing_the_leader
           - tests/specs/protocol_models.py::tasks
+          - tests/specs/protocol_models.py::retried_tasks
           - tests/specs/protocol_models.py::lock
           - tests/specs/protocol_models.py::semaphore
           - tests/specs/protocol_models.py::condition
