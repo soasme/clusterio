@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+* Model-check the leases, conditions and tasks above Raft with Tanny, on CI
+* Pass a wake on when the waiter woken lapses before it leaves, so a notify is not lost while another waits
+* Add a report service example, with tests on clusterio's pytest fixtures that crash the leader
+* Let the module functions follow a TestCluster's leader, and clusterio_cluster's, after it stops
+* Write nothing from an idle executor, and drop the tasks of a submitter that died
+* Check changes with unit tests and Tanny; hunt with mutants only now and then
+
 ## 0.5.1
 
 * Make TestCluster.leader wait until the new leader has applied every completed write, so a read of it sees them
