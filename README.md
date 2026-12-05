@@ -167,6 +167,7 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 | `clusterio.now()` | The time; in a transaction, the same on every node |
 | `clusterio.status()` | This node's role, term, leader and progress, for health checks |
 | `clusterio.Cluster(node, peers, data)` | The node behind all of these, for use as a library |
+| `clusterio.testing.TestCluster`, `clusterio_node` | A cluster in your tests, its nodes crashed and cut off at will; pytest fixtures included |
 | `clusterio run [APP]` | Start a node, then call `APP`'s function on it |
 
 ## Examples

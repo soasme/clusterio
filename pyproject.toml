@@ -12,6 +12,7 @@ requires-python = ">=3.10"
 keywords = ["raft", "distributed", "replication", "sqlite", "consensus", "tla+"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Framework :: Pytest",
     "Intended Audience :: Developers",
     "Operating System :: POSIX",
     "Programming Language :: Python :: 3",
@@ -26,6 +27,10 @@ spec = ["temporal-typing>=0.7.0"]
 
 [project.scripts]
 clusterio = "clusterio.cli:main"
+
+# Fixtures for testing clusterio apps: clusterio_node and clusterio_cluster.
+[project.entry-points.pytest11]
+clusterio = "clusterio.pytest_plugin"
 
 [project.urls]
 Homepage = "https://clusterio.julin.ai/"

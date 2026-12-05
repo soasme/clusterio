@@ -43,6 +43,7 @@ STRUCTURES = ["tests/test_structures.py"]
 CONDITIONS = ["tests/test_conditions.py"]
 MORE = ["tests/test_more_stdlib.py"]
 FUTURES = ["tests/test_futures.py"]
+TESTING = ["tests/test_testing.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
     "a node claims a run of another's job": (
@@ -434,6 +435,18 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "        if self._owner == threading.get_ident():\n            self._depth += 1\n",
         "        if False:\n            self._depth += 1\n",
         CONDITIONS,
+    ),
+    "a node cut off still sends": (
+        "testing.py",
+        '                if (node.node, message["dest"]) in self._cut:\n',
+        '                if (node.node, message["dest"]) in self._cut and False:\n',
+        TESTING,
+    ),
+    "use leaves the module functions on the test's node": (
+        "testing.py",
+        "            cluster_module._default = previous\n",
+        "            pass\n",
+        TESTING,
     ),
     "a task claimed stays pending": (
         "futures.py",

@@ -68,6 +68,13 @@ PAGES = [
     ),
     (
         "Guide",
+        "testing",
+        "testing.md",
+        "Testing your app",
+        "clusterio.testing and pytest fixtures: a cluster in a test, its nodes stopped and cut off at will.",
+    ),
+    (
+        "Guide",
         "configuration",
         "configuration.md",
         "Configuration and CLI",

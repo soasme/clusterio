@@ -170,6 +170,16 @@ first. Not in a transaction.
 The time in seconds since the epoch. Inside a transaction, the time its
 entry was made, the same on every node; outside, `time.time()`.
 
+## Testing
+
+### clusterio.testing.TestCluster(size=3, data=None, timeout=5.0)
+
+Nodes on localhost for a test, with `leader`, `stop`, `crash`, `start`,
+`isolate`, `partition`, `heal` and `sync`. `use(node)` points the module
+functions at a node for a `with` block; `eventually(check)` waits for a
+condition. The pytest fixtures `clusterio_node` and `clusterio_cluster`
+come with clusterio. See [Testing your app](testing.md).
+
 ## Nodes
 
 ### clusterio.Cluster(node=None, peers=None, data=None, timeout=5.0, join=None)
