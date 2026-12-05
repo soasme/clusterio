@@ -62,7 +62,7 @@ select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["E501"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "examples"]  # examples/test_*.py: an app's tests, on the fixtures clusterio installs
 # An exception in a thread a test started fails the test.
 filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]
 # A test that hangs fails, with every thread's stack, instead of stalling CI.

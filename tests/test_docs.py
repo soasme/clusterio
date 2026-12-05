@@ -92,6 +92,32 @@ def test_kv(tmp_path: Path) -> None:
         server.wait()
 
 
+def test_reports(tmp_path: Path) -> None:
+    import json
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = run("reports.py:serve", tmp_path, PORT=str(port))
+    url = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(200):
+            try:
+                request("GET", url + "/stats")
+                break
+            except OSError:
+                time.sleep(0.05)
+        status, body = request("POST", url + "/reports", "the cat and the hat")
+        assert status == 201
+        status, body = request("GET", f"{url}/reports/{json.loads(body)['id']}")
+        assert status == 200 and json.loads(body)["top"][0] == ["the", 2]
+        assert json.loads(request("GET", url + "/stats")[1]) == {"submitted": 1, "done": 1}
+    finally:
+        server.terminate()
+        server.wait()
+
+
 def test_queue(tmp_path: Path) -> None:
     assert run("work_queue.py:produce", tmp_path).wait(30) == 0
     assert run("work_queue.py:work", tmp_path).wait(30) == 0

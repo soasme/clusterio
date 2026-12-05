@@ -20,6 +20,35 @@ hi
 
 <!-- include: examples/kv.py -->
 
+## A report service
+
+Post a text to any node; a worker on any node counts its words, and any
+node serves the report. It puts most of ClusterIO to work: `count` for
+ids, `counter` for stats, `lru_cache` so each text is counted once for the
+cluster, `executor` for the work, `condition` to wait for a report, and
+`schedule` for a sweep that runs once a minute on one node.
+
+A task runs at most once, so the app does what an app on an executor must:
+`record` stores a report in one transaction, once, so a task can run
+again; a task whose node died mid-run fails with `BrokenExecutor`, and is
+submitted again; and the sweep submits again reports whose submitter died
+with its node.
+
+```sh
+$ PORT=8080 clusterio run examples/reports.py:serve      # on every node
+$ curl -X POST localhost:8080/reports -d 'the cat and the hat'
+{"id": 1}
+$ curl localhost:8080/reports/1
+{"state": "done", "top": [["the", 2], ["cat", 1], ["and", 1], ["hat", 1]], "words": 5}
+```
+
+<!-- include: examples/reports.py -->
+
+Its tests, `examples/test_reports.py`, use the [pytest fixtures](testing.md)
+ClusterIO installs, and crash the leader while reports are made:
+
+<!-- include: examples/test_reports.py -->
+
 ## A work queue
 
 Producers put jobs on a shared queue; workers on any node get each job
