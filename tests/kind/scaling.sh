@@ -6,6 +6,15 @@ NAME=demo-clusterio
 
 status() { kubectl exec "$NAME-$1" -- cat /tmp/status.json 2>/dev/null || echo '{}'; }
 
+dump() {  # every pod's status and logs, to see why a step failed
+  kubectl get pods -o wide
+  for i in 0 1 2 3 4; do
+    echo "--- pod $i status: $(status "$i")"
+    kubectl logs "$NAME-$i" --tail 40 2>/dev/null || true
+    kubectl logs "$NAME-$i" --previous --tail 20 2>/dev/null || true
+  done
+}
+
 members_are() {  # the leader's members, as pod ordinals: wait until they are $1, e.g. "0 1 2"
   local want="$1" got=""
   for _ in $(seq 1 90); do
@@ -15,7 +24,7 @@ members_are() {  # the leader's members, as pod ordinals: wait until they are $1
     done
     sleep 2
   done
-  echo "members never became $want"; kubectl get pods; for i in 0 1 2 3 4; do kubectl logs "$NAME-$i" --tail 30 2>/dev/null || true; done
+  echo "members never became $want"; dump
   return 1
 }
 
@@ -24,7 +33,7 @@ applied_on() {  # pod $1 has the data: it applied what pod 0 wrote
     if [ "$(status "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("applied",0))')" -gt 1 ]; then return 0; fi
     sleep 2
   done
-  echo "pod $1 never applied the log"; return 1
+  echo "pod $1 never applied the log"; dump; return 1
 }
 
 helm install demo charts/clusterio --set image.repository=clusterio-kind --set image.tag=ci \
