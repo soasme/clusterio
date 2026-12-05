@@ -65,7 +65,7 @@ with TestCluster(3, timeout=1.0) as cluster:
 
 | | |
 | --- | --- |
-| `leader(timeout=10)` | The node that leads, once one does and reaches a majority |
+| `leader(timeout=10)` | The node that leads, once one does, reaches a majority and has applied every write completed before |
 | `followers()` | The other running nodes |
 | `stop(name)`, `crash(name)` | Stop a node as an exiting process does, or as a dying one |
 | `start(name)` | Start a node, or start it again with its data |

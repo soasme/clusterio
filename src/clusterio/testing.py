@@ -113,15 +113,28 @@ class TestCluster:
         return len(self.nodes)
 
     def leader(self, timeout: float = 10.0) -> Cluster:
-        """The node that leads now, once one does; ``AssertionError`` if none does within ``timeout``."""
+        """The node that leads now, once one does and has applied every write completed before.
+
+        So a read of it sees them: a leader just elected applies the last
+        term's writes only once it commits one of its own. ``AssertionError``
+        if there is no such leader within ``timeout``.
+        """
         found: list[Cluster] = []
 
         def elected() -> bool:
-            found[:] = [n for n in self.nodes.values() if n.status()["role"] == "leader" and self._reaches(n.node)]
-            return bool(found)
+            leaders = [n for n in self.nodes.values() if n.status()["role"] == "leader" and self._reaches(n.node)]
+            for node in sorted(leaders, key=lambda n: n.status()["term"], reverse=True):
+                try:
+                    node.sync()
+                except Exception:  # deposed meanwhile, or not yet able to commit: look again
+                    continue
+                if node.status()["role"] == "leader":
+                    found[:] = [node]
+                    return True
+            return False
 
         eventually(elected, timeout)
-        return max(found, key=lambda n: n.status()["term"])
+        return found[0]
 
     def followers(self) -> list[Cluster]:
         leader = self.leader()
