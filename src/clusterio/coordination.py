@@ -12,6 +12,7 @@ which are reserved.
 
 from __future__ import annotations
 
+import bisect
 import builtins
 import json
 import logging
@@ -735,6 +736,86 @@ class Queue:
 
     def __repr__(self) -> str:
         return f"clusterio.queue({self.name!r}, maxsize={self.maxsize})"
+
+
+# LIFO and priority queues: their items in lists of their own, ``clusterio.lifoqueue:NAME`` and the like.
+
+
+def _put_in(kind: str, name: str, maxsize: int, items: builtins.list[Any]) -> bool:
+    """Put ``items`` in the queue: at the end of a LIFO queue's list, in order in a priority queue's."""
+    sizes = _state(f"clusterio.{kind}queues")
+    if sizes.setdefault(name, maxsize) != maxsize:
+        raise ValueError(f"{name!r} is a queue of maxsize {sizes[name]}, not {maxsize}")
+    q = List(_in_transaction, f"clusterio.{kind}queue:{name}")
+    if maxsize > 0 and len(q) + len(items) > maxsize:
+        return False
+    if kind == "lifo":
+        q.extend(items)
+        return True
+    values = q.copy()
+    for item in items:
+        at = bisect.bisect_right(values, item)  # items of one kind compare, as queue.PriorityQueue needs
+        values.insert(at, item)
+        q.insert(at, item)
+    return True
+
+
+def _take(kind: str, name: str) -> builtins.list[Any]:
+    """[True, the item next out] or [False, None]: the last put of a LIFO queue, the lowest of a priority queue."""
+    q = List(_in_transaction, f"clusterio.{kind}queue:{name}")
+    if not len(q):
+        return [False, None]
+    return [True, q.pop(-1 if kind == "lifo" else 0)]
+
+
+def _give_back(kind: str, name: str, item: Any) -> None:
+    """Put ``item`` back where it came out: a get whose caller was gone when it returned."""
+    q = List(_in_transaction, f"clusterio.{kind}queue:{name}")
+    if kind == "lifo":
+        q.append(item)
+    else:
+        q.insert(bisect.bisect_right(q.copy(), item), item)
+
+
+class _KindQueue(Queue):
+    _kind = ""
+
+    def __init__(self, cluster: Getter, name: str, maxsize: int = 0):
+        super().__init__(cluster, name, maxsize)
+        self._items = List(cluster, f"clusterio.{self._kind}queue:{name}")
+        put, take, give_back, kind = (
+            Transaction(_put_in, cluster),
+            Transaction(_take, cluster),
+            Transaction(_give_back, cluster),
+            self._kind,
+        )
+        self._put = lambda name, maxsize, items: put(kind, name, maxsize, items)  # type: ignore[assignment]
+        self._get = lambda name: take(kind, name)  # type: ignore[assignment]
+        self._unget = lambda name, item: give_back(kind, name, item)  # type: ignore[assignment]
+
+
+class LifoQueue(_KindQueue):
+    """A LIFO queue of JSON values shared by the cluster, as ``queue.LifoQueue``: ``get`` takes the last put."""
+
+    _kind = "lifo"
+
+    def __repr__(self) -> str:
+        return f"clusterio.lifo_queue({self.name!r}, maxsize={self.maxsize})"
+
+
+class PriorityQueue(_KindQueue):
+    """A priority queue of JSON values shared by the cluster, as ``queue.PriorityQueue``: ``get`` takes the lowest.
+
+    Items are compared as Python compares them, so they must be of one kind:
+    numbers, strings, or lists such as ``[priority, data]`` whose ``data``
+    compare too when priorities tie. A ``put`` of an item that cannot be
+    compared with those in the queue raises ``TypeError`` and puts nothing.
+    """
+
+    _kind = "priority"
+
+    def __repr__(self) -> str:
+        return f"clusterio.priority_queue({self.name!r}, maxsize={self.maxsize})"
 
 
 # Sets.

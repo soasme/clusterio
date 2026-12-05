@@ -139,9 +139,11 @@ class Queue:
     ``asyncio.QueueFull`` and ``asyncio.QueueEmpty``. See ``clusterio.Queue``.
     """
 
+    _sync: type[coordination.Queue] = coordination.Queue
+
     def __init__(self, cluster: Getter, name: str, maxsize: int = 0):
         self._cluster = cluster
-        self._q = coordination.Queue(cluster, name, maxsize)
+        self._q = self._sync(cluster, name, maxsize)
         self.name = name
         self.maxsize = maxsize
 
@@ -183,6 +185,24 @@ class Queue:
 
     def __repr__(self) -> str:
         return f"clusterio.aio.queue({self.name!r}, maxsize={self.maxsize})"
+
+
+class LifoQueue(Queue):
+    """A LIFO queue shared by the cluster, as ``asyncio.LifoQueue``. See ``clusterio.LifoQueue``."""
+
+    _sync = coordination.LifoQueue
+
+    def __repr__(self) -> str:
+        return f"clusterio.aio.lifo_queue({self.name!r}, maxsize={self.maxsize})"
+
+
+class PriorityQueue(Queue):
+    """A priority queue shared by the cluster, as ``asyncio.PriorityQueue``. See ``clusterio.PriorityQueue``."""
+
+    _sync = coordination.PriorityQueue
+
+    def __repr__(self) -> str:
+        return f"clusterio.aio.priority_queue({self.name!r}, maxsize={self.maxsize})"
 
 
 class _Leases:
@@ -356,6 +376,12 @@ class API:
     def queue(self, name: str, maxsize: int = 0) -> Queue:
         return Queue(self._cluster, name, maxsize)
 
+    def lifo_queue(self, name: str, maxsize: int = 0) -> LifoQueue:
+        return LifoQueue(self._cluster, name, maxsize)
+
+    def priority_queue(self, name: str, maxsize: int = 0) -> PriorityQueue:
+        return PriorityQueue(self._cluster, name, maxsize)
+
     def lock(self, name: str, ttl: float = 10.0) -> Lock:
         return Lock(self._cluster, name, ttl)
 
@@ -388,6 +414,8 @@ def _default() -> Cluster:
 
 _api = API(_default)
 queue = _api.queue
+lifo_queue = _api.lifo_queue
+priority_queue = _api.priority_queue
 lock = _api.lock
 semaphore = _api.semaphore
 event = _api.event

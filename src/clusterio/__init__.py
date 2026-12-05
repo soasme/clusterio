@@ -19,7 +19,8 @@ from typing import Any, ParamSpec, TypeVar
 from . import _temporal_typing
 
 _temporal_typing.load_raft()
-from . import schedule  # noqa: E402
+from . import schedule, shelve  # noqa: E402
+from .caching import cache, lru_cache  # noqa: E402
 from .cluster import Cluster, Unavailable, default, now  # noqa: E402
 from .coordination import (  # noqa: E402
     Barrier,
@@ -27,14 +28,16 @@ from .coordination import (  # noqa: E402
     BrokenBarrierError,
     Condition,
     Event,
+    LifoQueue,
     Lock,
+    PriorityQueue,
     Queue,
     RLock,
     Semaphore,
     Set,
 )
 from .data import Dict, File, List, Transaction, open_file  # noqa: E402
-from .structures import Count, Counter  # noqa: E402
+from .structures import Count, Counter, Deque  # noqa: E402
 
 __all__ = [
     "Barrier",
@@ -44,10 +47,13 @@ __all__ = [
     "Condition",
     "Count",
     "Counter",
+    "Deque",
     "Dict",
     "Event",
+    "LifoQueue",
     "List",
     "Lock",
+    "PriorityQueue",
     "Queue",
     "RLock",
     "Semaphore",
@@ -58,16 +64,21 @@ __all__ = [
     "add_member",
     "barrier",
     "bounded_semaphore",
+    "cache",
     "condition",
     "count",
     "counter",
+    "deque",
     "dict",
     "event",
     "list",
+    "lifo_queue",
     "listdir",
     "lock",
+    "lru_cache",
     "now",
     "open",
+    "priority_queue",
     "queue",
     "remove",
     "remove_follower",
@@ -76,6 +87,7 @@ __all__ = [
     "schedule",
     "semaphore",
     "set",
+    "shelve",
     "status",
     "sync",
     "transaction",
@@ -156,6 +168,16 @@ def queue(name: str, maxsize: int = 0) -> Queue:
     return Queue(default, name, maxsize)
 
 
+def lifo_queue(name: str, maxsize: int = 0) -> LifoQueue:
+    """The LIFO queue ``name``, as ``queue.LifoQueue``: each item to one ``get``, the last put first."""
+    return LifoQueue(default, name, maxsize)
+
+
+def priority_queue(name: str, maxsize: int = 0) -> PriorityQueue:
+    """The priority queue ``name``, as ``queue.PriorityQueue``: each item to one ``get``, the lowest first."""
+    return PriorityQueue(default, name, maxsize)
+
+
 def set(name: str) -> Set:
     """The set called ``name``, shared by the cluster."""
     return Set(default, name)
@@ -169,6 +191,11 @@ def counter(name: str) -> Counter:
 def count(name: str, start: int | float = 0, step: int | float = 1) -> Count:
     """The sequence ``name``, as ``itertools.count``: each ``next`` on any node takes a number none other gets."""
     return Count(default, name, start, step)
+
+
+def deque(name: str, maxlen: int | None = None) -> Deque:
+    """The deque ``name``, as ``collections.deque``; with ``maxlen``, the last ``maxlen`` items, on every node."""
+    return Deque(default, name, maxlen)
 
 
 def add_member(name: str, address: str) -> None:

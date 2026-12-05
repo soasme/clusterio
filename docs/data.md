@@ -87,6 +87,57 @@ raise `ValueError`. As on a disk, a file cannot be under a file
 (`NotADirectoryError`) nor where a directory is (`IsADirectoryError`).
 `listdir` also takes `""` for the top, and a trailing `/`.
 
+## Shelves
+
+`clusterio.shelve` is the `shelve` module for the cluster: code written for
+it runs once `import shelve` is `from clusterio import shelve`.
+
+```python
+from clusterio import shelve
+
+with shelve.open("settings") as db:
+    db["theme"] = {"dark": True}
+
+with shelve.open("settings", writeback=True) as db:
+    db["theme"]["font"] = "mono"  # written back on close
+
+with shelve.open("settings", "r") as db:
+    assert db["theme"] == {"dark": True, "font": "mono"}
+```
+
+The flags are `shelve`'s: `c` opens or creates, `n` empties, `w` opens one
+that exists and `r` only reads; opening one that does not exist with `w` or
+`r` raises `shelve.error`. With `writeback`, values read are kept, so a
+change made in place is written by `sync` or `close`, in one step. Values
+are JSON values, not pickles, so no node runs code another stored;
+`protocol` is taken and ignored.
+
+## Caches
+
+`@clusterio.cache` and `@clusterio.lru_cache(maxsize=128, typed=False)`
+keep a function's results as `functools`' do, for the whole cluster: what
+one node computed, every node reads.
+
+```python
+import clusterio
+
+
+@clusterio.cache
+def exchange_rate(currency):
+    return {"EUR": 1.08, "GBP": 1.27}[currency]  # a slow call, once for the cluster
+
+
+assert exchange_rate("EUR") == 1.08
+```
+
+Arguments and results are JSON values, and the function is defined at a
+module's top level, so every node names its cache alike. Two nodes that
+miss at once may both compute; the result stored first is the one both
+return. With `maxsize`, each hit is a write that marks the entry used, so
+the least recently used on any node is dropped; with `@clusterio.cache` or
+`maxsize=None`, a hit only reads. `cache_info()` counts this process's
+hits and misses, and `cache_clear()` empties the cache for every node.
+
 ## Values
 
 A JSON value is `None`, `bool`, `int`, `float`, `str`, or a `list` or `dict`

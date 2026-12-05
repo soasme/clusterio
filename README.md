@@ -158,6 +158,8 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 | `clusterio.rlock(name)`, `clusterio.condition(name)` | As `threading.RLock` and `threading.Condition`: wait on one host, notify from another |
 | `clusterio.queue(name, maxsize=0)` | As `queue.Queue`: each item to one `get`, on any host |
 | `clusterio.counter(name)`, `clusterio.count(name)` | As `collections.Counter` and `itertools.count`: no count lost, no number twice |
+| `clusterio.lifo_queue`, `clusterio.priority_queue`, `clusterio.deque` | As `queue.LifoQueue`, `queue.PriorityQueue` and `collections.deque` |
+| `@clusterio.cache`, `@clusterio.lru_cache`, `clusterio.shelve` | As `functools.cache`, `functools.lru_cache` and `shelve`: one node computes, every node reads |
 | `clusterio.aio` | The same coordination types for `asyncio`: `await aio.queue("jobs").get()` |
 | `clusterio.sync()` | Make the reads that follow see every write completed before |
 | `clusterio.wait_for(predicate, timeout=None)` | Block until `predicate()` holds of this node's data |

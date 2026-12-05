@@ -180,6 +180,15 @@ goes to exactly one `get`, on whichever node. `put`, `get`, `put_nowait`,
 raise `queue.Empty` and `queue.Full`. `maxsize` bounds the queue when
 positive; every user of a name must give the same one.
 
+`clusterio.lifo_queue(name, maxsize=0)` and
+`clusterio.priority_queue(name, maxsize=0)` are `queue.LifoQueue` and
+`queue.PriorityQueue`: `get` takes the item put last, or the lowest. A
+priority queue compares items as Python does, so they must be of one kind,
+such as `[priority, data]` lists whose `data` compare too when priorities
+tie; a `put` of one that cannot be compared raises `TypeError` and puts
+nothing. A queue, a LIFO queue and a priority queue of one name are three
+queues.
+
 `task_done` and `join` are not there: a worker that dies holding an item
 cannot mark it done. For work that must survive a dying worker, record it
 in a [transaction](transactions.md) with the result.
@@ -222,6 +231,23 @@ other nodes add meanwhile, as `update` and `subtract` do for many keys at
 once; `hits.add(k, n)` does and returns the new count. Setting a count,
 `hits[k] = 5` or `hits[k] = hits[k] * 2`, sets it. The operators and
 `most_common` read the counts once and give a `collections.Counter`.
+
+## Deques
+
+`clusterio.deque(name, maxlen=None)` is `collections.deque`: `append`,
+`appendleft`, `pop`, `popleft`, `extend`, `extendleft` and `rotate` are each
+one step, and it is a list besides. With `maxlen`, adding past it drops as
+many items from the other end in the same step, which keeps the last few:
+
+```python
+import clusterio
+
+recent = clusterio.deque("recent-logins", maxlen=100)
+recent.append({"user": "ada"})
+assert len(recent) <= 100
+```
+
+Every user of a name must give the same `maxlen`.
 
 ## Sequences
 

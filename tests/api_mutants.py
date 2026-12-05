@@ -41,6 +41,7 @@ MEMBERS = [
 SCHEDULE = ["tests/test_schedule.py"]
 STRUCTURES = ["tests/test_structures.py"]
 CONDITIONS = ["tests/test_conditions.py"]
+MORE = ["tests/test_more_stdlib.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
     "a node claims a run of another's job": (
@@ -223,8 +224,8 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a queue takes more than maxsize": (
         "coordination.py",
-        "if maxsize > 0 and len(q) + len(items) > maxsize:",
-        "if maxsize > 0 and len(q) + len(items) > maxsize + 1:",
+        'q = List(_in_transaction, f"clusterio.queue:{name}")\n    if maxsize > 0 and len(q) + len(items) > maxsize:',
+        'q = List(_in_transaction, f"clusterio.queue:{name}")\n    if maxsize > 0 and len(q) + len(items) > maxsize + 1:',
         COORDINATION,
     ),
     "a queue is last in, first out": ("coordination.py", "[True, q.pop(0)]", "[True, q.pop()]", COORDINATION),
@@ -432,6 +433,30 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "        if self._owner == threading.get_ident():\n            self._depth += 1\n",
         "        if False:\n            self._depth += 1\n",
         CONDITIONS,
+    ),
+    "a priority queue gives the highest": (
+        "coordination.py",
+        '    return [True, q.pop(-1 if kind == "lifo" else 0)]\n',
+        "    return [True, q.pop(-1)]\n",
+        MORE,
+    ),
+    "a full deque drops from the end just added to": (
+        "structures.py",
+        "        d.pop(-1 if left else 0)\n",
+        "        d.pop(0 if left else -1)\n",
+        MORE,
+    ),
+    "an lru cache never marks a hit used": (
+        "caching.py",
+        "            if self.maxsize is not None:\n                self._touch(self.name, key)\n",
+        "            if False:\n                self._touch(self.name, key)\n",
+        MORE,
+    ),
+    "a shelf's writeback is never written": (
+        "shelve.py",
+        "            self._open().update(self._cache)\n",
+        "            pass\n",
+        MORE,
     ),
     "a count added on top is set instead": (
         "structures.py",

@@ -46,6 +46,17 @@ file.
 Remove the file at `path`, as `os.remove`. Raises `FileNotFoundError` if
 there is none, and `IsADirectoryError` for a directory.
 
+### clusterio.shelve.open(filename, flag="c", protocol=None, writeback=False)
+
+A `Shelf`, as `shelve.open` gives: a mapping of JSON values every node
+sees, with `sync` and `close`.
+
+### @clusterio.cache, @clusterio.lru_cache(maxsize=128, typed=False)
+
+Keep a function's results for the cluster, as `functools.cache` and
+`functools.lru_cache`, with `cache_info` and `cache_clear`. Both take a
+`cluster=` keyword for a `Cluster` other than the default.
+
 ## Coordination
 
 ### @clusterio.transaction
@@ -101,6 +112,16 @@ waiters, `parties` below 1 raises `ValueError`.
 
 The queue called `name`: a `Queue` of JSON values, as `queue.Queue`,
 without `task_done` and `join`. Raises `queue.Empty` and `queue.Full`.
+
+### clusterio.lifo_queue(name, maxsize=0), clusterio.priority_queue(name, maxsize=0)
+
+A `LifoQueue` and a `PriorityQueue`, as `queue.LifoQueue` and
+`queue.PriorityQueue`; `clusterio.aio` has both too.
+
+### clusterio.deque(name, maxlen=None)
+
+The deque called `name`: a `Deque`, as `collections.deque`, each end's
+methods one step; with `maxlen`, the last `maxlen` items.
 
 ### clusterio.set(name)
 

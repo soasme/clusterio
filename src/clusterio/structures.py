@@ -1,4 +1,4 @@
-"""Counters and sequences shared by the cluster, with the interfaces of ``collections.Counter`` and ``itertools.count``.
+"""Counters, sequences and deques shared by the cluster, as ``collections`` and ``itertools`` have them.
 
 Each change is one step that every node agrees on, so two nodes counting at
 once never lose a count, and two nodes drawing from a sequence never get the
@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator, Mapping, MutableMapping
 from typing import Any
 
 from .coordination import _in_transaction, _state
-from .data import Dict, Getter, Transaction, _key, _name
+from .data import Dict, Getter, List, Transaction, _index, _key, _name
 
 Number = int | float
 
@@ -215,3 +215,96 @@ class Count(Iterator[Number]):
 
     def __repr__(self) -> str:
         return f"clusterio.count({self.name!r}, {self.start}, {self.step})"
+
+
+# Deques.
+
+
+def _deque(name: str, maxlen: int | None) -> List:
+    sizes = _state("clusterio.deques")
+    if name in sizes and sizes[name] != maxlen:
+        raise ValueError(f"{name!r} is a deque of maxlen {sizes[name]}, not {maxlen}")
+    sizes[name] = maxlen
+    return List(_in_transaction, f"clusterio.deque:{name}")
+
+
+def _push(name: str, maxlen: int | None, items: builtins.list[Any], left: bool) -> None:
+    """Add ``items`` at one end; past ``maxlen``, as many fall off the other."""
+    d = _deque(name, maxlen)
+    if left:
+        for item in items:
+            d.insert(0, item)
+    else:
+        d.extend(items)
+    while maxlen is not None and len(d) > maxlen:
+        d.pop(-1 if left else 0)
+
+
+def _insert(name: str, maxlen: int | None, index: int, item: Any) -> None:
+    d = _deque(name, maxlen)
+    if maxlen is not None and len(d) >= maxlen:
+        raise IndexError("deque already at its maximum size")
+    d.insert(index, item)
+
+
+def _rotate(name: str, n: int) -> None:
+    d = List(_in_transaction, f"clusterio.deque:{name}")
+    values = d.copy()
+    if values:
+        n %= len(values)
+        d.clear()
+        d.extend(values[-n:] + values[:-n])
+
+
+class Deque(List):
+    """A deque of JSON values shared by the cluster, as ``collections.deque``.
+
+    ``append``, ``appendleft``, ``pop``, ``popleft``, ``extend``,
+    ``extendleft`` and ``rotate`` are each one step. With ``maxlen``, adding
+    past it drops as many items from the other end in the same step: the
+    last ``maxlen`` events, kept on every node. Every user of a name must
+    give the same ``maxlen``.
+    """
+
+    def __init__(self, cluster: Getter, name: str, maxlen: int | None = None):
+        if maxlen is not None and (isinstance(maxlen, bool) or not isinstance(maxlen, int) or maxlen < 0):
+            raise ValueError("maxlen must be a non-negative int or None")
+        super().__init__(cluster, f"clusterio.deque:{_name(name)}")
+        self.deque_name = name
+        self.maxlen = maxlen
+        self._push = Transaction(_push, cluster)
+        self._insert = Transaction(_insert, cluster)
+        self._rotate = Transaction(_rotate, cluster)
+
+    def append(self, value: Any) -> None:
+        self._push(self.deque_name, self.maxlen, [value], False)
+
+    def appendleft(self, value: Any) -> None:
+        self._push(self.deque_name, self.maxlen, [value], True)
+
+    def extend(self, values: Iterable[Any]) -> None:
+        self._push(self.deque_name, self.maxlen, builtins.list(values), False)
+
+    def extendleft(self, values: Iterable[Any]) -> None:
+        """Add each value at the left in turn, so they end up in reverse order, as ``deque.extendleft``."""
+        self._push(self.deque_name, self.maxlen, builtins.list(values), True)
+
+    def insert(self, index: int, value: Any) -> None:
+        self._insert(self.deque_name, self.maxlen, _index(index), value)
+
+    def pop(self, index: int = -1) -> Any:
+        try:
+            return super().pop(index)
+        except IndexError:
+            raise IndexError("pop from an empty deque") from None
+
+    def popleft(self) -> Any:
+        return self.pop(0)
+
+    def rotate(self, n: int = 1) -> None:
+        """Move the last ``n`` items to the front, in one step; to the back if ``n`` is negative."""
+        self._rotate(self.deque_name, _index(n))
+
+    def __repr__(self) -> str:
+        maxlen = "" if self.maxlen is None else f", maxlen={self.maxlen}"
+        return f"clusterio.deque({self.deque_name!r}{maxlen})"

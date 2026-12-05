@@ -19,12 +19,25 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 from . import store
-from .coordination import Barrier, BoundedSemaphore, Condition, Event, Lock, Queue, RLock, Semaphore, Set, _state
+from .coordination import (
+    Barrier,
+    BoundedSemaphore,
+    Condition,
+    Event,
+    LifoQueue,
+    Lock,
+    PriorityQueue,
+    Queue,
+    RLock,
+    Semaphore,
+    Set,
+    _state,
+)
 from .data import Dict, File, List, Transaction, open_file
 from .net import Transport, fingerprint
 from .replica import Replica, Snapshot
 from .store import Store, dumps
-from .structures import Count, Counter
+from .structures import Count, Counter, Deque
 
 if TYPE_CHECKING:
     from .aio import API
@@ -184,6 +197,12 @@ class Cluster:
     def queue(self, name: str, maxsize: int = 0) -> Queue:
         return Queue(self._self, name, maxsize)
 
+    def lifo_queue(self, name: str, maxsize: int = 0) -> LifoQueue:
+        return LifoQueue(self._self, name, maxsize)
+
+    def priority_queue(self, name: str, maxsize: int = 0) -> PriorityQueue:
+        return PriorityQueue(self._self, name, maxsize)
+
     def set(self, name: str) -> Set:
         return Set(self._self, name)
 
@@ -192,6 +211,9 @@ class Cluster:
 
     def count(self, name: str, start: int | float = 0, step: int | float = 1) -> Count:
         return Count(self._self, name, start, step)
+
+    def deque(self, name: str, maxlen: int | None = None) -> Deque:
+        return Deque(self._self, name, maxlen)
 
     def now(self) -> float:
         return now()
