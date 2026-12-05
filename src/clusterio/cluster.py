@@ -24,6 +24,7 @@ from .data import Dict, File, List, Transaction, open_file
 from .net import Transport, fingerprint
 from .replica import Replica, Snapshot
 from .store import Store, dumps
+from .structures import Count, Counter
 
 if TYPE_CHECKING:
     from .aio import API
@@ -176,6 +177,12 @@ class Cluster:
 
     def set(self, name: str) -> Set:
         return Set(self._self, name)
+
+    def counter(self, name: str) -> Counter:
+        return Counter(self._self, name)
+
+    def count(self, name: str, start: int | float = 0, step: int | float = 1) -> Count:
+        return Count(self._self, name, start, step)
 
     def now(self) -> float:
         return now()

@@ -23,11 +23,14 @@ from . import schedule  # noqa: E402
 from .cluster import Cluster, Unavailable, default, now  # noqa: E402
 from .coordination import Barrier, BrokenBarrierError, Event, Lock, Queue, Semaphore, Set  # noqa: E402
 from .data import Dict, File, List, Transaction, open_file  # noqa: E402
+from .structures import Count, Counter  # noqa: E402
 
 __all__ = [
     "Barrier",
     "BrokenBarrierError",
     "Cluster",
+    "Count",
+    "Counter",
     "Dict",
     "Event",
     "List",
@@ -40,6 +43,8 @@ __all__ = [
     "add_follower",
     "add_member",
     "barrier",
+    "count",
+    "counter",
     "dict",
     "event",
     "list",
@@ -122,6 +127,16 @@ def queue(name: str, maxsize: int = 0) -> Queue:
 def set(name: str) -> Set:
     """The set called ``name``, shared by the cluster."""
     return Set(default, name)
+
+
+def counter(name: str) -> Counter:
+    """The counter ``name``, as ``collections.Counter``: ``c[k] += 1`` on any node never loses a count."""
+    return Counter(default, name)
+
+
+def count(name: str, start: int | float = 0, step: int | float = 1) -> Count:
+    """The sequence ``name``, as ``itertools.count``: each ``next`` on any node takes a number none other gets."""
+    return Count(default, name, start, step)
 
 
 def add_member(name: str, address: str) -> None:

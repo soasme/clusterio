@@ -91,6 +91,17 @@ without `task_done` and `join`. Raises `queue.Empty` and `queue.Full`.
 The set called `name`: a `Set`, a `collections.abc.MutableSet` of JSON
 values.
 
+### clusterio.counter(name)
+
+The counter called `name`: a `Counter` of `str` keys, as
+`collections.Counter`. `c[k] += n`, `update`, `subtract` and `add(k, n)`
+add in one step; operators and `most_common` read a snapshot.
+
+### clusterio.count(name, start=0, step=1)
+
+The sequence called `name`: a `Count`, an iterator as `itertools.count`
+whose `next` gives each number to one caller, on any node.
+
 ### clusterio.aio
 
 The coordination types with the interfaces of `asyncio`, and `transaction`,

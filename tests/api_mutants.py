@@ -39,6 +39,7 @@ MEMBERS = [
 
 # name: (file, before, after, tests)
 SCHEDULE = ["tests/test_schedule.py"]
+STRUCTURES = ["tests/test_structures.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
     "a node claims a run of another's job": (
@@ -412,6 +413,18 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         '                self._learn(message.get("source"), message.get("address"))\n',
         "",
         MEMBERS,
+    ),
+    "a count added on top is set instead": (
+        "structures.py",
+        "            if value._delta:\n                self.add(key, value._delta)\n",
+        "            if value._delta:\n                self._counts[key] = int(value)\n",
+        STRUCTURES,
+    ),
+    "a sequence gives a number twice": (
+        "structures.py",
+        '    sequence["next"] = number + step\n',
+        '    sequence["next"] = number\n',
+        STRUCTURES,
     ),
     "a snapshot does not carry the configuration": (
         "store.py",

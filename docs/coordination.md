@@ -159,6 +159,47 @@ applied once a majority is back, and the element it took is then given to
 no one: pop work you must not lose in a transaction that also records who
 took it.
 
+## Counters
+
+`clusterio.counter(name)` counts `str` keys, as `collections.Counter`: a
+missing key counts 0, and `update`, `subtract`, `most_common`, `elements`,
+`total` and the operators are there.
+
+```python
+import clusterio
+
+hits = clusterio.counter("hits")
+hits["/home"] += 1  # on every node at once: no count is lost
+hits.update(["/home", "/about"])
+assert hits["/home"] >= 2
+print(hits.most_common(3))
+```
+
+`hits[k] += n` and `hits[k] -= n` add to the count in one step, whatever
+other nodes add meanwhile, as `update` and `subtract` do for many keys at
+once; `hits.add(k, n)` does and returns the new count. Setting a count,
+`hits[k] = 5` or `hits[k] = hits[k] * 2`, sets it. The operators and
+`most_common` read the counts once and give a `collections.Counter`.
+
+## Sequences
+
+`clusterio.count(name, start=0, step=1)` is `itertools.count` for the
+cluster. Each `next` takes the next number in one step, so no two calls on
+any nodes get the same one: it makes unique ids.
+
+```python
+import clusterio
+
+order_ids = clusterio.count("orders", 1000)
+order = next(order_ids)
+assert order >= 1000
+```
+
+Every user of a name must give the same `start` and `step`. A number taken
+by a call that raised `Unavailable` and was applied anyway is skipped, never
+given again, so numbers are unique, and increase in the order taken, but
+may have gaps.
+
 ## With asyncio
 
 `clusterio.aio` has the same types with the interfaces of `asyncio`:
