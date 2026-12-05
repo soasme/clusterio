@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Correctness — ClusterIO</title>
+<meta name="description" content="The Raft spec, its five safety properties, and the layers of tests.">
+<link rel="canonical" href="https://clusterio.julin.ai/correctness/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ClusterIO">
+<meta property="og:title" content="Correctness — ClusterIO">
+<meta property="og:description" content="The Raft spec, its five safety properties, and the layers of tests.">
+<meta property="og:url" content="https://clusterio.julin.ai/correctness/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Correctness", "description": "The Raft spec, its five safety properties, and the layers of tests.", "url": "https://clusterio.julin.ai/correctness/", "codeRepository": "https://github.com/soasme/clusterio", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "version": "0.5.0", "author": {"@type": "Person", "name": "Ju Lin"}}</script>
+<script>(function(){try{var t=localStorage.getItem("clusterio-docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-root="../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <polygon points="12,7.5 16.5,15.5 7.5,15.5" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="12" cy="7.5" r="2" fill="var(--accent)"/><circle cx="16.5" cy="15.5" r="2" fill="var(--accent)"/>
+  <circle cx="7.5" cy="15.5" r="2" fill="var(--accent)"/>
+</svg><span>ClusterIO</span><span class="version-tag">0.5.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation"><a href="../index.html">Get Started</a><a href="../data/index.html">Guide</a><a href="../examples/index.html">Examples</a><a href="../architecture/index.html" class="active">Internals</a><a href="../api/index.html">Reference</a></nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/clusterio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar"><div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../index.html">ClusterIO</a></li><li><a href="../quickstart/index.html">Quick start</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Guide</div><ul class="nav-list"><li><a href="../data/index.html">Shared data</a></li><li><a href="../transactions/index.html">Transactions</a></li><li><a href="../coordination/index.html">Coordination</a></li><li><a href="../scheduling/index.html">Scheduling</a></li><li><a href="../futures/index.html">Running tasks</a></li><li><a href="../testing/index.html">Testing your app</a></li><li><a href="../configuration/index.html">Configuration and CLI</a></li><li><a href="../kubernetes/index.html">Kubernetes</a></li><li><a href="../embedding/index.html">Embedding</a></li><li><a href="../consistency/index.html">Consistency</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Examples</div><ul class="nav-list"><li><a href="../examples/index.html">Examples</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../architecture/index.html">Architecture</a></li><li><a href="../correctness/index.html" class="active">Correctness</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../api/index.html">API reference</a></li><li><a href="../changelog/index.html">Changelog</a></li></ul></div></nav>
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Internals</div>
+      <h1>Correctness</h1>
+      <p>Raft is easy to get almost right, and an almost-right consensus protocol loses data in the one interleaving nobody tested. ClusterIO checks itself in layers, from the model checker down to real processes on a real network. The specification is not a separate document: it is written on the code that runs, so what is checked is what runs.</p>
+<h2 id="1-the-node-is-its-own-specification">1. The node is its own specification<a class="anchor" href="#1-the-node-is-its-own-specification" aria-label="Link to this section">#</a></h2>
+<p><a href="https://github.com/soasme/clusterio/blob/main/src/clusterio/raft.py"><code>clusterio/raft.py</code></a> holds <code>Node</code>, the Raft server that runs, written with <a href="https://temporal-typing.julin.ai/">Temporal Typing</a>. Its fields are its state and its methods are its actions, and clauses on both say what each state and each step must keep:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-dec">@spec</span>(
+    log_in_term_order=Invariant(<span class="tok-kw">lambda</span> s: all(t &lt;= s.term <span class="tok-kw">for</span> t <span class="tok-kw">in</span> s.terms) <span class="tok-kw">and</span> ...),
+    leaders_lead=Invariant(<span class="tok-kw">lambda</span> s: (s.role == <span class="tok-str">&quot;leader&quot;</span>) == (s.leader == s.id)),
+    one_vote_per_term=ActionInvariant(
+        <span class="tok-kw">lambda</span> s: implies(prime(s.term) == s.term <span class="tok-kw">and</span> s.voted_for != NONE, prime(s.voted_for) == s.voted_for)
+    ),
+    leaders_commit_by_count_only_their_own_term=ActionInvariant(...),
+    ...
+)
+<span class="tok-dec">@dataclass</span>
+<span class="tok-kw">class</span> Node:
+    id: Constant[<span class="tok-bi">str</span>]
+    term: State[<span class="tok-bi">int</span>] = <span class="tok-num">0</span>
+    terms: State[<span class="tok-bi">list</span>[<span class="tok-bi">int</span>]] = field(default_factory=<span class="tok-bi">list</span>)
+    ...
+
+    <span class="tok-kw">def</span> receive_append_entries(self, term, source, prev_log_index, ...) -&gt; Annotated[
+        <span class="tok-bi">list</span>[Message],
+        Requires(<span class="tok-kw">lambda</span> s, term, ...: well_formed(...) <span class="tok-kw">and</span> keeps_committed(...)),
+        <span class="tok-cmt"># Figure 2: reply false if term &lt; currentTerm, and change nothing.</span>
+        Action(<span class="tok-kw">lambda</span> s, term, ...: implies(term &lt; s.term, prime(s.terms) == s.terms <span class="tok-kw">and</span> ...)),
+    ]:
+        ...</code></pre></div>
+<p><a href="https://tanny.julin.ai/">Tanny</a> checks these bodies, the code that runs, against these clauses: it delivers every message a model's domains give, in every order, from every reachable state, and fails with the steps that lead to a state or step that breaks one. The node does no I/O and keeps no time, so nothing it does is out of the checker's reach; a <code>Replica</code> stores what it decides before sending what it says, and calls <code>timeout</code> and <code>heartbeat</code> when their time comes.</p>
+<div class="table-wrap"><table><thead><tr><th>Model</th><th>Bounds</th><th>States</th><th>Run by</th></tr></thead><tbody><tr><td><code>node_models.of_three</code></td><td>a node of three, terms ≤ 2, logs ≤ 3 entries</td><td>21,910</td><td><code>make spec</code></td></tr><tr><td><code>node_models.alone</code></td><td>a node alone, terms ≤ 3, logs ≤ 4 entries</td><td>29</td><td><code>make spec</code></td></tr></tbody></table></div>
+<p>A node alone cannot know what the rest of the cluster guarantees, so its actions <code>Require</code> it: messages are well formed, as a leader sends them, and no leader contradicts an entry the node counted committed, nor sends a snapshot that does. The second is Leader Completeness, which the model of a cluster checks.</p>
+<p>A node's log starts after its snapshot: <code>base_index</code> and <code>base_term</code> name the last entry compacted into it, and the clauses speak of indexes, not of positions in a list. <code>compact</code> and <code>receive_snapshot</code> are actions like the others, and two clauses are about them: a snapshot only grows, and no step changes an entry the node counted committed, whether it keeps it in its log or in its snapshot.</p>
+<p>Members are entries too. <code>configs</code> says, for each entry, the members it names, and the node keeps the newest in <code>config</code>; a clause checks it is what scanning the log would give, so no step need scan it. Three more say that only a member stands for election, that a candidate leads by the votes of a majority of its configuration and of no one else, and that a leader's configuration changes only by one member more, once its last change is committed and it has committed an entry of its own term. These are written out, not checked by calling the functions the node runs, which would agree with any bug in them. Adding a member is three models: a leader adding one, a follower taking the change in entries or a snapshot, and a node joining with no configuration at all.</p>
+<h2 id="2-a-cluster-is-model-checked-against-raft-s-safety-properties">2. A cluster is model-checked against Raft's safety properties<a class="anchor" href="#2-a-cluster-is-model-checked-against-raft-s-safety-properties" aria-label="Link to this section">#</a></h2>
+<p>Raft's decisions are pure functions over integers at the top of <code>raft.py</code>, the rules of Figure 2 of the <a href="https://raft.github.io/raft.pdf">Raft paper</a>, and the node makes each decision with them:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">def</span> grant_vote(term, current_term, log_ok, free):
+    <span class="tok-str">&quot;&quot;&quot;Whether to vote for a candidate; free says I have not voted for another in this term.&quot;&quot;&quot;</span>
+    <span class="tok-kw">return</span> term == current_term <span class="tok-kw">and</span> log_ok <span class="tok-kw">and</span> free
+
+<span class="tok-kw">def</span> new_commit_index(agreed, agreed_term, current_term, commit_index):
+    <span class="tok-str">&quot;&quot;&quot;A leader counts replicas only of an entry of its own term (§5.4.2).&quot;&quot;&quot;</span>
+    <span class="tok-kw">return</span> agreed <span class="tok-kw">if</span> agreed &gt; commit_index <span class="tok-kw">and</span> agreed_term == current_term <span class="tok-kw">else</span> commit_index</code></pre></div>
+<p><code>RaftSpec</code> models a whole cluster with the same functions: every server, the actions that change them (time out, request a vote, append entries, crash and restart, ...) and a network that loses, repeats, delays and reorders messages. It states the five safety properties of the paper's Figure 3, each as its own invariant:</p>
+<div class="table-wrap"><table><thead><tr><th>Property</th><th><code>RaftSpec</code> invariant</th></tr></thead><tbody><tr><td><strong>Election Safety</strong>: at most one leader can be elected in a given term</td><td><code>election_safety</code></td></tr><tr><td><strong>Leader Append-Only</strong>: a leader never overwrites or deletes entries in its log</td><td><code>leader_append_only</code> (an action invariant)</td></tr><tr><td><strong>Log Matching</strong>: if two logs contain an entry with the same index and term, the logs are identical up to that index</td><td><code>log_matching</code></td></tr><tr><td><strong>Leader Completeness</strong>: an entry committed in a term is in the logs of the leaders of all later terms</td><td><code>leader_completeness</code></td></tr><tr><td><strong>State Machine Safety</strong>: no two servers apply different entries at the same index</td><td><code>state_machine_safety</code></td></tr></tbody></table></div>
+<p>Two ghost variables keep the history the properties speak of: who was elected in each term, and which entry each server counted as committed, in which term. A leader may also send a snapshot of its committed entries, at any time: the receiver takes it as Figure 13 of the paper says, keeping its own entries after the snapshot's last if it holds that entry. The model keeps whole logs, so the properties still speak of every entry, and a snapshot replaces a prefix.</p>
+<p>A model may also start with fewer servers than it has: an entry adds one, and each server counts votes and replicas among the servers of the newest configuration in its log. <code>growing</code> starts with server 1 alone, which may add 2 and then 3, and checks the five properties as the cluster grows. It does not show what the rules on changes prevent: with servers only added, two majorities that do not overlap take five servers ({2, 3} of a first configuration of three, and {1, 4, 5} of one with two servers more), past what the model checker can go. The rules themselves are clauses on the node, which the simulation below checks on every step.</p>
+<div class="table-wrap"><table><thead><tr><th>Model</th><th>Bounds</th><th>States</th><th>Run by</th></tr></thead><tbody><tr><td><code>two_servers</code></td><td>2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 8 messages</td><td>1,085,393</td><td><code>make spec</code>, on every change</td></tr><tr><td><code>three_servers</code></td><td>3 servers, terms ≤ 2, logs ≤ 1 entry, ≤ 8 messages</td><td>772,417</td><td><code>make spec-deep</code>, before a release</td></tr><tr><td><code>two_servers_ten_messages</code></td><td>2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 10 messages</td><td>15,420,471</td><td><code>make spec-deep</code></td></tr></tbody></table></div>
+<h2 id="3-running-nodes-are-checked-against-the-same-clauses">3. Running nodes are checked against the same clauses<a class="anchor" href="#3-running-nodes-are-checked-against-the-same-clauses" aria-label="Link to this section">#</a></h2>
+<p><a href="https://github.com/soasme/clusterio/blob/main/tests/test_raft.py"><code>tests/test_raft.py</code></a> runs real nodes, with real SQLite stores, on a simulated network that loses, repeats and reorders messages, while nodes crash and restart. After every step of each of 240 seeded runs over clusters of 1, 2, 3 and 5 nodes it checks:</p>
+<ul><li>every clause declared on <code>Node</code>, read from its source and evaluated on each running node (<a href="https://github.com/soasme/clusterio/blob/main/tests/clauses.py"><code>tests/clauses.py</code></a>);</li><li>the five safety properties, keeping the history they need;</li><li>that what each node stored is what it decided, so a restart resumes it;</li><li>that nodes that applied as many entries hold the same state.</li></ul>
+<p>Another 120 runs compact the log every three entries and send snapshots in small chunks, which the network loses, repeats and reorders like any message. After healing, each node's state must be what applying the committed entries in order gives, whether it applied them or took a snapshot.</p>
+<p>Another 160 runs add members as they go: nodes that start outside the cluster, and a member that proposes to add one from what it knows, which a leader refuses unless it is one member more and the last change is committed. Some of them compact the log too, so new members come by snapshot.</p>
+<p>Then it heals the network and checks that the cluster commits again. A scripted test reproduces the paper's Figure 8, where a leader must not commit an earlier term's entry by counting replicas.</p>
+<h2 id="4-the-checks-are-checked">4. The checks are checked<a class="anchor" href="#4-the-checks-are-checked" aria-label="Link to this section">#</a></h2>
+<p><a href="https://github.com/soasme/clusterio/blob/main/tests/mutants.py"><code>tests/mutants.py</code></a> plants known Raft bugs, one at a time, in the decision functions and in the node's bodies: vote twice in a term, vote for a stale log, commit an entry of an earlier term, follow the leader's commit index past what matched, commit without a majority, take half for a majority, append without the log check, keep a conflicting entry, forget a vote given, truncate a log's terms but not its values, follow a leader of an older term, back up one entry at a time after a rejection, forget the term of the last entry compacted, skip entries past a snapshot, keep a log that conflicts with a snapshot, take a snapshot without counting it committed, change members again before the last change commits or before an entry of the leader's term does, count the votes of servers that are not members, keep a configuration a leader overwrote, lose a snapshot's configuration. <code>make mutants</code> fails unless the simulation or Tanny catches every one. The fault tests of the next section, alone, catch nine of the first twelve; the three they miss need exact interleavings that the simulation and the model checker find.</p>
+<h2 id="5-real-clusters-under-faults-checked-as-jepsen-checks-databases">5. Real clusters under faults, checked as Jepsen checks databases<a class="anchor" href="#5-real-clusters-under-faults-checked-as-jepsen-checks-databases" aria-label="Link to this section">#</a></h2>
+<p><a href="https://github.com/soasme/clusterio/blob/main/tests/test_faults.py"><code>tests/test_faults.py</code></a> runs three nodes over TCP while client threads on every node read, write and compare-and-set keys, and a nemesis partitions the network, isolates and crashes nodes, and drops, delays and repeats messages. Each operation's invocation, completion and result go into a history:</p>
+<ul><li>the history of each key, of reads, writes and compare-and-sets in transactions and of local reads after <code>sync()</code>, must be linearizable, which <a href="https://github.com/soasme/clusterio/blob/main/tests/linearizable.py"><code>tests/linearizable.py</code></a> decides by the search of Wing and Gong, counting an operation that timed out as one that may or may not have taken effect; the checker itself is tested against brute force on random histories;</li><li>every acknowledged append must be in the final list, and none twice;</li><li>after healing, every node must commit again and reach the same state.</li></ul>
+<p>This found a bug that no safety check could: a follower far behind took one round trip per entry to catch up, as the paper's basic rule has it. Followers now say where their log may match, as §5.3 suggests, and a regression test counts the round trips.</p>
+<p><a href="https://github.com/soasme/clusterio/blob/main/tests/test_durability.py"><code>tests/test_durability.py</code></a> runs three nodes as processes that write as fast as they can while one after another is killed with SIGKILL and restarted: of about 10,000 writes acknowledged in a run, none may be lost or applied twice. Twenty-four threads across three nodes increment one counter through transactions, and the count must be exact.</p>
+<p><a href="https://github.com/soasme/clusterio/blob/main/tests/test_wire.py"><code>tests/test_wire.py</code></a> feeds a node random and malformed messages: each is either refused, leaving the node unchanged, or accepted, keeping every clause of <code>raft.Node</code>. Garbage on a real node's port, and nodes configured with other peers, are refused. A malformed log entry is refused by the leader, and skipped alike by every node that finds one; no append-entries frame outgrows the network's limit, however large the entries.</p>
+<h2 id="6-the-api-is-tested-against-python">6. The API is tested against Python<a class="anchor" href="#6-the-api-is-tested-against-python" aria-label="Link to this section">#</a></h2>
+<p><code>Dict</code>, <code>List</code>, <code>Set</code> and <code>Queue</code> run long random sequences of operations next to a <code>dict</code>, <code>list</code>, <code>set</code> and <code>queue.Queue</code> and must agree after each one, exceptions included; <code>Lock</code>, <code>Semaphore</code>, <code>Event</code> and <code>Barrier</code> are checked against their <code>threading</code> namesakes the same way. Real clusters over TCP are tested for replication, failover, restarts, every coordination type across nodes, and <code>clusterio run</code> with several processes. Every Python example in the README and in these docs runs in the tests.</p>
+<h2 id="7-types-and-lint">7. Types and lint<a class="anchor" href="#7-types-and-lint" aria-label="Link to this section">#</a></h2>
+<p><code>ty</code> checks the types of the library, and <code>ruff</code> its style.</p>
+<h2 id="running-the-checks">Running the checks<a class="anchor" href="#running-the-checks" aria-label="Link to this section">#</a></h2>
+<div class="code-wrap"><div class="code-head"><span class="code-label">sh</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>make check      <span class="tok-cmt"># ruff, ty, the model check, the tests: before every push</span>
+make mutants    <span class="tok-cmt"># each planted bug must be caught</span>
+make spec-deep  <span class="tok-cmt"># larger models: before a release</span></code></pre></div>
+<p>CI runs the lint, the types, the tests and the models of a cluster on every pull request and push to main. The node's models and the mutants take hours, more than a CI job may, and run on a larger machine when a change needs them; <code>SHARD=k/n</code> runs every <code>n</code>th mutant from the <code>k</code>th, to split them across processes.</p>
+<h2 id="what-is-not-checked-yet">What is not checked yet<a class="anchor" href="#what-is-not-checked-yet" aria-label="Link to this section">#</a></h2>
+<ul><li>Liveness: that a cluster with a stable majority elects a leader and commits. The simulation's heal step and the fault tests' convergence test it; the model checker does not.</li><li>That a cluster of <code>Node</code>s refines <code>RaftSpec</code>: the two share their decisions, and the simulation checks the five properties on running nodes, but the model checker does not yet run the node's bodies across a cluster.</li><li>The state machine above the log is tested, not model-checked: transactions, and the coordination types and their leases.</li><li>Larger models, and checking recorded traces of the node against the specification.</li></ul>
+      <nav class="page-pager" aria-label="Page pagination"><a class="pager-link" href="../architecture/index.html">&larr; Architecture</a><a class="pager-link" href="../api/index.html">API reference &rarr;</a></nav>
+    </article>
+  </main>
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#1-the-node-is-its-own-specification">1. The node is its own specification</a></li><li><a href="#2-a-cluster-is-model-checked-against-raft-s-safety-properties">2. A cluster is model-checked against Raft&#x27;s safety properties</a></li><li><a href="#3-running-nodes-are-checked-against-the-same-clauses">3. Running nodes are checked against the same clauses</a></li><li><a href="#4-the-checks-are-checked">4. The checks are checked</a></li><li><a href="#5-real-clusters-under-faults-checked-as-jepsen-checks-databases">5. Real clusters under faults, checked as Jepsen checks databases</a></li><li><a href="#6-the-api-is-tested-against-python">6. The API is tested against Python</a></li><li><a href="#7-types-and-lint">7. Types and lint</a></li><li><a href="#running-the-checks">Running the checks</a></li><li><a href="#what-is-not-checked-yet">What is not checked yet</a></li></ul></aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap"><input class="search-input" id="search-input" type="search" placeholder="Search the documentation..." autocomplete="off"></div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

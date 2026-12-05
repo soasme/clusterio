@@ -1,0 +1,2359 @@
+# ClusterIO 0.5.0
+
+> Build distributed applications with the Python you know.
+
+Website: https://clusterio.julin.ai/
+Repository: https://github.com/soasme/clusterio
+
+---
+
+<!-- source: skills/clusterio/SKILL.md -->
+
+---
+name: clusterio
+description: Build distributed Python applications with ClusterIO - shared dict, list and files across hosts, transactions and leased locks on Raft and SQLite. Use when writing, reviewing or debugging code that imports ClusterIO, or when asked to share state or coordinate work across hosts or processes in Python.
+---
+
+# ClusterIO
+
+ClusterIO makes a group of hosts share `dict`, `list` and files, and run
+functions atomically on all of them. Docs: https://clusterio.julin.ai/
+
+## The API
+
+```python
+import clusterio
+
+d = clusterio.dict("name")        # MutableMapping: str keys, JSON values
+l = clusterio.list("name")        # MutableSequence of JSON values
+with clusterio.open("dir/file.txt", "w") as f: f.write("x")
+clusterio.listdir("dir"); clusterio.remove("dir/file.txt")
+
+@clusterio.transaction            # runs atomically on every node, in log order
+def claim(key, owner):
+    owners = clusterio.dict("owners")
+    if key in owners:
+        return False
+    owners[key] = {"owner": owner, "at": clusterio.now()}
+    return True
+
+with clusterio.lock("name", ttl=10):   # leased lock, as threading.Lock
+    ...
+```
+
+Configuration is environment only: `CLUSTERIO_NODE`, `CLUSTERIO_PEERS`
+(`a=host:port,b=host:port,...`, every node including this one),
+`CLUSTERIO_DATA`. Nothing set means a one-node cluster in `.clusterio/local`.
+Start apps with `clusterio run module:function`. Embed with
+`clusterio.Cluster(node=, peers=, data=)`.
+
+## Rules that prevent bugs
+
+1. **Read-then-write is two steps.** `d[k] = d[k] + 1` races across nodes.
+   Put any decision that reads shared state and then writes it in a
+   `@clusterio.transaction`.
+2. **Transactions must be deterministic.** Use only their arguments, shared
+   state and `clusterio.now()`. Never `time.time()`, `random`, `os.environ`,
+   local files, network calls or sleeps inside one; compute those outside and
+   pass them in. Arguments and results must be JSON values.
+3. **Transactions are module-level functions**, and every node runs the same
+   code: they are looked up by `module:qualname`.
+4. **Values read out are copies.** `d["k"]["x"] = 1` changes nothing; write
+   the whole value back, or use a transaction.
+5. **Values are JSON**: `None`, `bool`, `int`, `float`, `str`, `list`, `dict`
+   with `str` keys. Tuples come back as lists; sets are rejected.
+6. **Reads are local and may lag** other nodes' writes by a replication delay.
+   A node always reads its own writes. Decisions that need the latest state
+   belong in a transaction.
+7. **Writes need a majority.** Without one they raise `clusterio.Unavailable`
+   (a `TimeoutError`) after 5 s, and may still be applied later: retry only
+   writes that are safe to repeat.
+8. **Locks are leases.** Pick `ttl` far above clock skew and expected pauses.
+   For exactness, check the condition in a transaction instead.
+
+## Patterns
+
+- Exactly-once job: claim it in a transaction keyed by job and time slot
+  (`int(clusterio.now() // period)`), then run it if the claim returned True.
+- Work queue: `list.append` to enqueue; a transaction that `pop(0)`s to take.
+- Leader election: hold `clusterio.lock("leader")` while leading.
+- Tests: `Cluster(data=tmp_path)` is a real one-node cluster; three
+  `Cluster`s with distinct ports in one process test failover.
+
+---
+
+<!-- source: docs/index.md -->
+
+# ClusterIO
+
+ClusterIO gives a group of hosts one shared `dict`, `list` and file system,
+and functions that run atomically on all of them. You write a Python script;
+three environment variables make it a distributed application.
+
+```python
+import clusterio
+
+users = clusterio.dict("users")          # a MutableMapping, the same on every host
+users["ada"] = {"lang": "python"}
+
+jobs = clusterio.list("jobs")            # a MutableSequence
+jobs.append({"id": 1})
+
+with clusterio.open("reports/today.txt", "w") as f:
+    f.write("hello")
+```
+
+Underneath, the nodes keep one log with [Raft](https://raft.github.io/raft.pdf)
+and apply it to SQLite. There is no server to install: each process that
+imports `clusterio` is a node.
+
+## Why ClusterIO
+
+- **Familiar.** `dict`, `list`, `open`, `threading.Lock`: the types you
+  already use, shared across hosts. No client library, query language or
+  schema to learn.
+- **Pure Python, easy to run.** `pip install clusterio`. No ZooKeeper, etcd
+  or Redis to operate; with nothing configured, it is a one-node cluster on
+  disk.
+- **Peer-to-peer and low latency.** Every node holds the whole state, so a
+  read is a local SQLite query. A write takes about a millisecond on a LAN.
+- **Coordination, not just storage.** Transactions and leased locks are
+  enough to build an etcd, a job queue or a cron scheduler in an afternoon.
+- **Checked, not just tested.** The Raft core is written as a
+  [Temporal Typing](https://temporal-typing.julin.ai/) specification that
+  [Tanny](https://tanny.julin.ai/) model-checks against the five safety
+  properties of the Raft paper. The node that runs carries its own
+  specification, and Tanny checks its method bodies against it. See [Correctness](correctness.md).
+
+## The whole API
+
+| | |
+| --- | --- |
+| `clusterio.dict(name)` | A shared `dict`: `str` keys, JSON values |
+| `clusterio.list(name)` | A shared `list` of JSON values |
+| `clusterio.open(path, mode="r", encoding=None)` | A shared file |
+| `clusterio.listdir(path="")`, `clusterio.remove(path)` | As `os.listdir` and `os.remove` |
+| `@clusterio.transaction` | Run a function atomically on every node |
+| `clusterio.lock(name, ttl=10)` | A lock with a lease, used as `threading.Lock` |
+| `clusterio.now()` | The time; in a transaction, the same on every node |
+| `clusterio.Cluster(node, peers, data)` | The node behind all of these, for use as a library |
+
+## Where next
+
+- [Quick start](quickstart.md): from one script to three nodes in five minutes.
+- [Shared data](data.md), [Transactions](transactions.md) and [Coordination](coordination.md): the guide.
+- [Examples](examples.md): a key-value server, a work queue and a cron scheduler.
+- [Consistency](consistency.md): what ClusterIO guarantees, and what it does not.
+
+> **Note** ClusterIO is alpha: the API may change before 1.0, and traffic between nodes is neither authenticated nor encrypted, so run it on a network you trust.
+
+---
+
+<!-- source: docs/quickstart.md -->
+
+# Quick start
+
+## Install
+
+```sh
+pip install clusterio        # or: uv add clusterio
+```
+
+ClusterIO needs Python 3.10 or later and runs on Linux and macOS.
+
+## One node
+
+With nothing configured, ClusterIO is a one-node cluster that keeps its data
+in `.clusterio/local`. Save this as `counter.py`:
+
+```python
+import os
+import time
+
+import clusterio
+
+@clusterio.transaction
+def bump(name):
+    counts = clusterio.dict("counts")
+    counts[name] = counts.get(name, 0) + 1
+    return counts[name]
+
+def main(rounds=3):
+    node = os.environ.get("CLUSTERIO_NODE", "local")
+    for _ in range(rounds):
+        try:
+            print(node, "counts visit", bump("home"))
+        except clusterio.Unavailable:
+            print(node, "waits for a majority of the nodes")
+        time.sleep(1)
+
+if __name__ == "__main__":
+    main()
+```
+
+```sh
+$ python counter.py
+local counts visit 1
+local counts visit 2
+local counts visit 3
+$ python counter.py
+local counts visit 4
+...
+```
+
+The count survives because the node's log and state are on disk. `bump` is a
+[transaction](transactions.md): it reads and writes as one step, so two
+processes bumping at once never lose a visit.
+
+## Three nodes
+
+Now run the same file as three nodes. Each node needs its name and the
+address of every node, itself included. Open three terminals:
+
+```sh
+$ export CLUSTERIO_PEERS=a=127.0.0.1:7001,b=127.0.0.1:7002,c=127.0.0.1:7003
+$ CLUSTERIO_NODE=a clusterio run counter.py:main     # terminal 1
+$ CLUSTERIO_NODE=b clusterio run counter.py:main     # terminal 2
+$ CLUSTERIO_NODE=c clusterio run counter.py:main     # terminal 3
+```
+
+`clusterio run` starts the node, calls `main()`, and stops the node when
+`main` returns. Until a second node is up, `a` has no majority and waits.
+Then the three nodes count one counter between them:
+
+```text
+a counts visit 1
+b counts visit 2
+c counts visit 3
+a counts visit 4
+...
+```
+
+On real hosts, put each host's address in `CLUSTERIO_PEERS` instead of
+`127.0.0.1`. The code did not change: where the cluster is lives in the
+environment, not in the program. See [Configuration and CLI](configuration.md).
+
+## Three nodes in one process
+
+For tests and experiments, make the nodes yourself with
+[`Cluster`](embedding.md):
+
+```python
+import tempfile
+import time
+
+from clusterio import Cluster
+
+peers = {"a": "127.0.0.1:17101", "b": "127.0.0.1:17102", "c": "127.0.0.1:17103"}
+with tempfile.TemporaryDirectory() as data:
+    nodes = [Cluster(node=n, peers=peers, data=f"{data}/{n}") for n in peers]
+    try:
+        nodes[0].dict("greetings")["en"] = "hello"
+        while "en" not in nodes[2].dict("greetings"):
+            time.sleep(0.01)            # a read is local: c sees the write once it is replicated
+        print(nodes[2].dict("greetings")["en"])
+    finally:
+        for node in nodes:
+            node.close()
+```
+
+## Next
+
+- [Shared data](data.md): what a `dict`, a `list` and a file can hold.
+- [Transactions](transactions.md): the tool that makes coordination easy.
+- [Examples](examples.md): complete applications.
+
+---
+
+<!-- source: docs/data.md -->
+
+# Shared data
+
+Three constructors are named after the builtins they mirror, and two
+functions after the `os` functions a file store needs. A name refers to the
+same data on every node: `clusterio.dict("users")` on host A and on host B
+is one dict.
+
+| Name | Behaves like | Holds |
+| --- | --- | --- |
+| `clusterio.dict(name)` | `dict` (`collections.abc.MutableMapping`) | `str` keys, JSON values |
+| `clusterio.list(name)` | `list` (`collections.abc.MutableSequence`) | JSON values |
+| `clusterio.open(path, mode="r", encoding=None)` | `open` | bytes; modes `r`, `w`, `a`, each with or without `b` |
+| `clusterio.listdir(path="")` | `os.listdir` | names under `path` |
+| `clusterio.remove(path)` | `os.remove` | |
+
+## dict
+
+```python
+import clusterio
+
+users = clusterio.dict("users")
+users["ada"] = {"lang": "python", "since": 1843}
+users.setdefault("grace", {"lang": "cobol"})
+print(users.get("ada"), len(users), sorted(users))
+users.update(alan={"lang": "logic"})
+users.pop("alan")
+del users["grace"]
+```
+
+Every method of `dict` works. Each write method (`pop`, `popitem`,
+`setdefault`, `update`, `|=`, `clear`) runs as one step on every node.
+`items()`, `keys()`, `values()` and `copy()` read once and give a snapshot,
+a builtin dict or its view, so they never see a write half-way; `|` gives
+a builtin dict.
+
+## list
+
+```python
+import clusterio
+
+jobs = clusterio.list("jobs")
+jobs.extend([{"id": 1}, {"id": 2}])
+jobs.append({"id": 3})
+first = jobs.pop(0)
+print(first, jobs[0], jobs[-1], len(jobs))
+jobs.insert(0, {"id": 0})
+jobs[1] = {"id": 2, "retry": True}
+```
+
+Every method of `list` works, and slices can be read but not assigned. Each
+write method (`append`, `extend`, `+=`, `insert`, `pop`, `remove`,
+`reverse`, `sort`, `clear`) runs as one step on every node, so two workers
+that pop the same list never get the same item, and two that remove
+different items never remove a third. `sort` takes no `key`, which could
+not run on every node: sort a copy, or in a [transaction](transactions.md).
+`index`, `count`, `copy()`, `reversed()` and `+` read once; `copy()` and
+`+` give a builtin list.
+
+## Files
+
+```python
+import clusterio
+
+with clusterio.open("reports/today.txt", "w") as f:
+    f.write("hello\n")
+with clusterio.open("reports/today.txt", "a") as f:
+    f.write("world\n")
+with clusterio.open("reports/today.txt") as f:
+    print(f.read())
+
+with clusterio.open("images/dot.bin", "wb") as f:
+    f.write(b"\x89PNG")
+
+print(clusterio.listdir("reports"))      # ['today.txt']
+clusterio.remove("reports/today.txt")
+```
+
+A file is written when it is closed: everything written to it becomes one
+write to the cluster, so every reader sees it whole. If that write raises,
+the file is closed all the same and nothing is written. `listdir` lists the
+names directly under a directory, as `os.listdir` does; directories exist
+while they hold a file.
+
+A path is names joined by `/`: relative, and none of them empty, `.` or
+`..`, so each file has one path. `"/a"`, `"a/"`, `"a//b"` and `"a/../b"`
+raise `ValueError`. As on a disk, a file cannot be under a file
+(`NotADirectoryError`) nor where a directory is (`IsADirectoryError`).
+`listdir` also takes `""` for the top, and a trailing `/`.
+
+## Shelves
+
+`clusterio.shelve` is the `shelve` module for the cluster: code written for
+it runs once `import shelve` is `from clusterio import shelve`.
+
+```python
+from clusterio import shelve
+
+with shelve.open("settings") as db:
+    db["theme"] = {"dark": True}
+
+with shelve.open("settings", writeback=True) as db:
+    db["theme"]["font"] = "mono"  # written back on close
+
+with shelve.open("settings", "r") as db:
+    assert db["theme"] == {"dark": True, "font": "mono"}
+```
+
+The flags are `shelve`'s: `c` opens or creates, `n` empties, `w` opens one
+that exists and `r` only reads; opening one that does not exist with `w` or
+`r` raises `shelve.error`. With `writeback`, values read are kept, so a
+change made in place is written by `sync` or `close`, in one step. Values
+are JSON values, not pickles, so no node runs code another stored;
+`protocol` is taken and ignored.
+
+## Caches
+
+`@clusterio.cache` and `@clusterio.lru_cache(maxsize=128, typed=False)`
+keep a function's results as `functools`' do, for the whole cluster: what
+one node computed, every node reads.
+
+```python
+import clusterio
+
+
+@clusterio.cache
+def exchange_rate(currency):
+    return {"EUR": 1.08, "GBP": 1.27}[currency]  # a slow call, once for the cluster
+
+
+assert exchange_rate("EUR") == 1.08
+```
+
+Arguments and results are JSON values, and the function is defined at a
+module's top level, so every node names its cache alike. Two nodes that
+miss at once may both compute; the result stored first is the one both
+return. With `maxsize`, each hit is a write that marks the entry used, so
+the least recently used on any node is dropped; with `@clusterio.cache` or
+`maxsize=None`, a hit only reads. `cache_info()` counts this process's
+hits and misses, and `cache_clear()` empties the cache for every node.
+
+## Values
+
+A JSON value is `None`, `bool`, `int`, `float`, `str`, or a `list` or `dict`
+(with `str` keys) of JSON values. A tuple comes back as a list.
+
+A write refuses what JSON or SQLite cannot hold, before anything is stored:
+
+- `ValueError` for NaN and infinities, for a string with a lone surrogate
+  such as `"\ud800"` (it is not Unicode text), and for lists and dicts
+  nested more than 100 deep (`clusterio.store.MAX_DEPTH`; how deep Python
+  itself can go depends on the version and the thread, so a fixed limit
+  keeps every node able to apply what one node accepted);
+- `TypeError` for bytes, sets, other objects, and dict keys that are not
+  `str`.
+
+In a transaction the same errors are raised from the write that made
+them, on every node alike, and undo the transaction.
+
+A value read out is a copy, as with `shelve`:
+
+```python
+import clusterio
+
+users = clusterio.dict("users")
+users["ada"] = {"lang": "python"}
+users["ada"]["lang"] = "go"              # changes a copy
+assert users["ada"]["lang"] == "python"
+
+ada = users["ada"]
+ada["lang"] = "go"
+users["ada"] = ada                        # write the whole value back
+```
+
+A read followed by a write is two steps, and another node may write in
+between. When that matters, use a [transaction](transactions.md).
+
+## Errors
+
+An operation that fails raises what Python raises: `KeyError`, `IndexError`,
+`FileNotFoundError`, `TypeError` for a value that is not JSON. A write that
+cannot reach a majority of the nodes raises `clusterio.Unavailable`; see
+[Consistency](consistency.md).
+
+---
+
+<!-- source: docs/transactions.md -->
+
+# Transactions
+
+Sharing data is not enough to build a distributed system: two nodes that
+read, decide and write can both decide. A transaction closes the gap.
+
+```python
+import clusterio
+
+@clusterio.transaction
+def claim(job_id, worker):
+    owners = clusterio.dict("owners")
+    if job_id in owners:
+        return False
+    owners[job_id] = {"worker": worker, "at": clusterio.now()}
+    return True
+
+print(claim("nightly-report", "host-a"))   # True
+print(claim("nightly-report", "host-b"))   # False: exactly one claim wins
+```
+
+## What a transaction is
+
+A transaction is a function that runs as one entry of the log. Every node
+runs it, in log order, with the same arguments, against the same state, so
+every node gets the same result. Calling it returns that result once the
+calling node has applied the entry.
+
+Inside a transaction:
+
+- `clusterio.dict`, `clusterio.list` and files read and write the state as
+  of its entry, directly, with no network round trip;
+- `clusterio.now()` is the time stamped on the entry, the same on every node;
+- calling another transaction runs it as part of this one.
+
+An exception undoes the transaction's writes and is raised to the caller,
+on the node that called it.
+
+## Rules
+
+A transaction must compute the same thing on every node, so:
+
+- **It depends only on its arguments, the shared state and `clusterio.now()`.**
+  Not `time.time()`, `random`, environment variables or the local disk; pass
+  those in as arguments.
+- **Its arguments and result are JSON values.** A result that is not
+  raises `TypeError` or `ValueError` and undoes the transaction's writes.
+- **It is a plain function defined at the top level of a module**, not a
+  generator, coroutine, method, lambda or `functools.partial`, and every
+  node has the same code. A transaction is named by `module:qualname`; a node
+  that cannot find one stops applying the log rather than diverge.
+- **It does not wait.** It runs while the log waits for it; keep it short,
+  and do I/O outside it. `wait_for` and `status()` raise `RuntimeError`
+  in a transaction; `sync()` returns at once.
+
+Whatever it raises, even a `BaseException` such as `KeyboardInterrupt`, is
+its outcome: its writes are undone on every node, and the caller gets the
+exception, or a `RuntimeError` naming it if the caller cannot make it again.
+
+## Traps
+
+Code that looks deterministic can still differ between nodes:
+
+- **Iterating a `set` or `frozenset` of strings.** Python randomizes string
+  hashes per process, so two nodes iterate the same set in different
+  orders. Sort it first: `for x in sorted(s)`. A `dict` keeps insertion
+  order and is safe, and so is `clusterio.set`, whose order every node
+  shares.
+- **`hash()`, `id()`, `uuid.uuid4()`, `os.getpid()`, `random`.** Each
+  differs per process. Make the value outside and pass it in.
+- **Module-level state.** A global counter or cache in the transaction's
+  module holds what this process did, not what the log did. Keep state in
+  `clusterio.dict` and `clusterio.list`.
+- **Different code on different nodes.** Upgrading a transaction's code
+  while nodes run changes what later entries compute on the upgraded
+  nodes only. Give a changed transaction a new name, and keep the old one
+  until no entry calls it.
+- **Catching exceptions from the environment.** `MemoryError`,
+  `RecursionError` near the limit, or a `KeyError` from a local file can
+  happen on one node and not another. Read only shared state.
+
+## Patterns
+
+Compare-and-set:
+
+```python
+import clusterio
+
+@clusterio.transaction
+def compare_and_set(key, prev, value):
+    kv = clusterio.dict("kv")
+    if kv.get(key) != prev:
+        return False
+    kv[key] = value
+    return True
+
+print(compare_and_set("leader", None, "host-a"))
+```
+
+A counter:
+
+```python
+import clusterio
+
+@clusterio.transaction
+def incr(name, by=1):
+    counters = clusterio.dict("counters")
+    counters[name] = counters.get(name, 0) + by
+    return counters[name]
+
+print(incr("visits"))
+```
+
+Take one job from a list, so each job goes to one worker, as
+[`clusterio.queue`](coordination.md#queues) does:
+
+```python
+import clusterio
+
+@clusterio.transaction
+def take():
+    jobs = clusterio.list("jobs")
+    return jobs.pop(0) if jobs else None
+
+clusterio.list("jobs").append({"id": 1})
+print(take(), take())                    # {'id': 1} None
+```
+
+A lease, which is what [`clusterio.lock`](coordination.md#locks-and-semaphores) is built from:
+
+```python
+import clusterio
+
+@clusterio.transaction
+def lease(name, owner, ttl):
+    leases = clusterio.dict("leases")
+    held = leases.get(name)
+    if held and held["owner"] != owner and held["expires"] > clusterio.now():
+        return False
+    leases[name] = {"owner": owner, "expires": clusterio.now() + ttl}
+    return True
+
+print(lease("primary", "host-a", 10))
+```
+
+## clusterio.now()
+
+Outside a transaction, `clusterio.now()` is `time.time()`. Inside one, it is
+the time the calling node stamped on the entry, so every node that applies
+the entry sees the same time; if an earlier entry was stamped later, by a
+node whose clock is ahead, it is that time instead, so time in the shared
+state never goes back (see [Time](consistency.md#time)). Use it for expiry, scheduling and timestamps in
+shared state.
+
+---
+
+<!-- source: docs/coordination.md -->
+
+# Coordination
+
+Threads in one process coordinate with `threading` and `queue`. ClusterIO
+has the same objects for threads anywhere in the cluster, with the same
+methods and exceptions:
+
+| In one process | Across the cluster |
+| --- | --- |
+| `threading.Lock()` | `clusterio.lock("name", ttl=10)` |
+| `threading.BoundedSemaphore(10)` | `clusterio.semaphore("name", 10, ttl=10)` |
+| `threading.Event()` | `clusterio.event("name")` |
+| `threading.Barrier(5)` | `clusterio.barrier("name", 5)` |
+| `queue.Queue(maxsize)` | `clusterio.queue("name", maxsize)` |
+| `set()` | `clusterio.set("name")` |
+
+Each is named, as `clusterio.dict` is: every node that asks for
+`clusterio.queue("jobs")` gets the same queue. Each change is one
+[transaction](transactions.md), so every node agrees on it, and a blocking
+call waits for this node to apply a change that may let it through, with no
+polling.
+
+```python
+import clusterio
+
+jobs = clusterio.queue("jobs")
+jobs.put({"url": "https://example.com"})
+print(jobs.get(timeout=5))
+
+members = clusterio.set("members")
+members.add("ada")
+print("ada" in members, len(members))
+
+ready = clusterio.event("ready")
+ready.set()
+print(ready.wait(timeout=1))
+```
+
+## Locks and semaphores
+
+A lock has one holder in the cluster at a time; a semaphore has at most
+`value`.
+
+```python
+import clusterio
+
+with clusterio.lock("scheduler"):
+    print("one scheduler, wherever it runs")
+
+api = clusterio.semaphore("api", 10)
+if api.acquire(timeout=5):
+    try:
+        print("one of at most ten calls in flight")
+    finally:
+        api.release()
+```
+
+A node can die while it holds a permit, so a permit is a **lease**. While
+it is held, a thread renews it every `ttl / 3` seconds. If the holder dies,
+or loses touch with the majority, the permit lapses after `ttl` seconds and
+another may take it.
+
+Pick `ttl` longer than a pause your holder might take (a garbage
+collection, a slow disk), and much longer than the difference between the
+nodes' clocks: a lease's expiry is the time of the entry that granted it,
+and a holder decides it still holds the lease by its own clock.
+
+A `Lock` or `Semaphore` object is one holder. Two `clusterio.lock("x")`
+objects in one process exclude each other, as two hosts do. Every user of a
+semaphore's name must give the same `value`; a different one raises
+`ValueError`. A lock and a semaphore of the same name are separate.
+
+| Method | Meaning |
+| --- | --- |
+| `acquire(blocking=True, timeout=...)` | Take a permit; `False` if none came in `timeout` seconds, or at once when not `blocking` |
+| `release()` | Give it back: `RuntimeError` for a lock not held, `ValueError` for a semaphore released too often |
+| `locked()` | A lock only: whether some holder holds it, as this node sees it |
+| `with ...:` | `acquire()`, then `release()` |
+| `token` | The fencing token of the permit this object holds, or `None` |
+
+A lease guarantees one holder only as far as clocks and pauses allow: a
+holder paused longer than `ttl` wakes still believing it holds the lock.
+Two ways to be exact, whatever the clocks:
+
+- When the work writes to ClusterIO, do the write in a transaction that
+  checks the condition it depends on.
+- When it writes elsewhere, send the lock's **fencing token** with each
+  request. Tokens grow with every grant of the name, so the resource keeps
+  the highest token it has seen and refuses lower ones: a holder whose lease
+  lapsed has a lower token than the one that took over.
+
+```python
+import clusterio
+
+storage = {"token": 0, "value": None}  # stands for a database or a service
+
+
+def write(token, value):
+    if token < storage["token"]:
+        raise PermissionError("a newer holder has written")
+    storage.update(token=token, value=value)
+
+
+with clusterio.lock("writer") as lock:
+    write(lock.token, "hello")
+print(storage)
+```
+
+## Re-entrant locks and conditions
+
+`clusterio.rlock(name)` is `threading.RLock`: the thread that holds it may
+take it again, at once and without the cluster, and releases it as many
+times. It is the lock `clusterio.lock(name)` names. `clusterio.semaphore`
+is already `threading.BoundedSemaphore`; `clusterio.bounded_semaphore` is
+another name for it.
+
+`clusterio.condition(name, lock=None, ttl=10.0)` is `threading.Condition`
+across the cluster. `wait` releases the lock, waits until a holder of it on
+any node calls `notify` or `notify_all`, and takes the lock again:
+
+```python
+import threading
+
+import clusterio
+
+jobs = clusterio.list("jobs")
+
+
+def worker():
+    ready = clusterio.condition("jobs")
+    with ready:
+        if ready.wait_for(lambda: len(jobs) > 0, timeout=5):
+            print("took", jobs.pop(0))
+
+
+t = threading.Thread(target=worker)
+t.start()
+ready = clusterio.condition("jobs")
+with ready:
+    jobs.append("resize image 7")
+    ready.notify()
+t.join()
+```
+
+`notify(n)` wakes the `n` waiters that waited longest; `wait` and
+`wait_for` return as `threading.Condition`'s do. A waiter renews its place
+every `ttl / 3`, so one that dies loses it after `ttl` and a `notify` is
+not spent on it. The lock is an `RLock` of the condition's own unless one
+is given: a `clusterio.lock` or `clusterio.rlock`.
+
+## Events
+
+`set()`, `clear()`, `is_set()` and `wait(timeout=None)`, as
+`threading.Event`. `wait` returns as soon as this node applies the `set`.
+
+## Barriers
+
+`clusterio.barrier(name, parties, timeout=None)` releases its parties
+together once `parties` of them, on any nodes, have called `wait()`, which
+returns each its index, `0` to `parties - 1`. A party that times out breaks
+the barrier, and every waiting party gets `clusterio.BrokenBarrierError`,
+which is `threading.BrokenBarrierError`. `reset()`, `abort()`,
+`n_waiting` and `broken` are as in `threading`. A barrier can be used again
+once released.
+
+```python
+import clusterio
+
+start = clusterio.barrier("start", 1)
+print(start.wait())  # 0: the only party
+```
+
+A party that dies while others wait leaves them waiting until their
+timeout, as a thread would; then the barrier breaks.
+
+## Queues
+
+`clusterio.queue(name, maxsize=0)` is a FIFO queue of JSON values. Each item
+goes to exactly one `get`, on whichever node. `put`, `get`, `put_nowait`,
+`get_nowait`, `qsize`, `empty` and `full` are those of `queue.Queue`, and
+raise `queue.Empty` and `queue.Full`. `maxsize` bounds the queue when
+positive; every user of a name must give the same one.
+
+`clusterio.lifo_queue(name, maxsize=0)` and
+`clusterio.priority_queue(name, maxsize=0)` are `queue.LifoQueue` and
+`queue.PriorityQueue`: `get` takes the item put last, or the lowest. A
+priority queue compares items as Python does, so they must be of one kind,
+such as `[priority, data]` lists whose `data` compare too when priorities
+tie; a `put` of one that cannot be compared raises `TypeError` and puts
+nothing. A queue, a LIFO queue and a priority queue of one name are three
+queues.
+
+`task_done` and `join` are not there: a worker that dies holding an item
+cannot mark it done. For work that must survive a dying worker, record it
+in a [transaction](transactions.md) with the result.
+
+Without a majority, `put` and `get` raise `clusterio.Unavailable`, as every
+write does, and as every write it may still be applied: a `put` that
+raised may have put its item, and a `get` that raised may have taken one
+that no caller receives. An item is never got twice.
+
+## Sets
+
+`clusterio.set(name)` is a `collections.abc.MutableSet` of JSON values, as
+`set`: `add`, `discard`, `remove`, `pop`, `clear`, `update`, `in`, `len`,
+iteration and the comparisons and operators, which give a builtin `set`.
+Elements are equal as Python counts them, so `1`, `1.0` and `True` are one
+element. Each method is atomic; `pop` gives each element to one caller.
+As with a queue's `get`, a `pop` that raises `Unavailable` may yet be
+applied once a majority is back, and the element it took is then given to
+no one: pop work you must not lose in a transaction that also records who
+took it.
+
+## Counters
+
+`clusterio.counter(name)` counts `str` keys, as `collections.Counter`: a
+missing key counts 0, and `update`, `subtract`, `most_common`, `elements`,
+`total` and the operators are there.
+
+```python
+import clusterio
+
+hits = clusterio.counter("hits")
+hits["/home"] += 1  # on every node at once: no count is lost
+hits.update(["/home", "/about"])
+assert hits["/home"] >= 2
+print(hits.most_common(3))
+```
+
+`hits[k] += n` and `hits[k] -= n` add to the count in one step, whatever
+other nodes add meanwhile, as `update` and `subtract` do for many keys at
+once; `hits.add(k, n)` does and returns the new count. Setting a count,
+`hits[k] = 5` or `hits[k] = hits[k] * 2`, sets it. The operators and
+`most_common` read the counts once and give a `collections.Counter`.
+
+## Deques
+
+`clusterio.deque(name, maxlen=None)` is `collections.deque`: `append`,
+`appendleft`, `pop`, `popleft`, `extend`, `extendleft` and `rotate` are each
+one step, and it is a list besides. With `maxlen`, adding past it drops as
+many items from the other end in the same step, which keeps the last few:
+
+```python
+import clusterio
+
+recent = clusterio.deque("recent-logins", maxlen=100)
+recent.append({"user": "ada"})
+assert len(recent) <= 100
+```
+
+Every user of a name must give the same `maxlen`.
+
+## Sequences
+
+`clusterio.count(name, start=0, step=1)` is `itertools.count` for the
+cluster. Each `next` takes the next number in one step, so no two calls on
+any nodes get the same one: it makes unique ids.
+
+```python
+import clusterio
+
+order_ids = clusterio.count("orders", 1000)
+order = next(order_ids)
+assert order >= 1000
+```
+
+Every user of a name must give the same `start` and `step`. A number taken
+by a call that raised `Unavailable` and was applied anyway is skipped, never
+given again, so numbers are unique, and increase in the order taken, but
+may have gaps.
+
+## With asyncio
+
+`clusterio.aio` has the same types with the interfaces of `asyncio`:
+`queue`, `lock`, `semaphore`, `event` and `barrier`, and `transaction`,
+`wait_for` and `sync`, as coroutines. A waiting coroutine never blocks the
+event loop; it is woken when the node applies entries.
+
+```python
+import asyncio
+
+from clusterio import aio
+
+
+async def main():
+    jobs = aio.queue("jobs")
+    await jobs.put({"n": 1})
+    print(await jobs.get())
+    async with aio.lock("scheduler"):
+        print("one scheduler")
+
+
+asyncio.run(main())
+```
+
+| In one process | Across the cluster |
+| --- | --- |
+| `asyncio.Queue(maxsize)` | `aio.queue("name", maxsize)`: raises `asyncio.QueueEmpty` and `asyncio.QueueFull` |
+| `asyncio.Lock()` | `aio.lock("name", ttl=10)` |
+| `asyncio.BoundedSemaphore(10)` | `aio.semaphore("name", 10, ttl=10)` |
+| `asyncio.Event()` | `aio.event("name")` |
+| `asyncio.Barrier(5)` | `aio.barrier("name", 5)` |
+
+Cancelling is safe: a `get` cancelled after it took an item puts the item
+back at the front, and an `acquire` cancelled after it took a permit gives
+it back. A barrier party cancelled while it waits breaks the barrier. A
+`put` or a transaction already sent may still be applied, as after
+`Unavailable`. For another node than the default, use `Cluster.aio`, as in
+`cluster.aio.queue("jobs")`.
+
+The writes that `set()`, `release()`, `put_nowait()` and `get_nowait()`
+make take about a millisecond, and block the loop meanwhile, as SQLite
+reads do for less.
+
+## Their state
+
+The state of each lives in dicts and lists whose names start with
+`clusterio.`, which are reserved: a `clusterio.queue("jobs")` is not
+`clusterio.list("jobs")`.
+
+---
+
+<!-- source: docs/scheduling.md -->
+
+# Scheduling
+
+`clusterio.schedule` runs jobs on a schedule across the cluster, with the
+interface of the [schedule](https://schedule.readthedocs.io/) library, and
+APScheduler's `add_job` arguments. Each run of a job happens once, on one
+node, whichever node the leader gives the job to:
+
+```py
+from clusterio import schedule
+
+def report(kind):
+    ...
+
+schedule.every(10).minutes.do(report, "short")
+schedule.every().hour.at(":30").do(report, "half past")
+schedule.every().day.at("10:30", "Europe/Amsterdam").do(report, "daily")
+schedule.every().monday.at("09:00").tag("weekly").do(report, "weekly")
+schedule.every(5).to(10).seconds.do(report, "jittered")
+schedule.every(10).seconds.until("18:00").do(report, "office hours")
+```
+
+Code written for the schedule library runs as it is, once
+`import schedule` is `from clusterio import schedule`: `run_pending`,
+`run_all`, `get_jobs`, `clear`, `cancel_job`, `next_run`, `idle_seconds`,
+the `@repeat` decorator, and `CancelJob`, which a job returns to cancel
+itself. A job's next run is counted from when its last was due, not from
+when it finished, so a late run does not push back the rest.
+
+## APScheduler's arguments
+
+`add_job` takes the arguments of APScheduler's `BaseScheduler.add_job`,
+with the `interval` and `date` triggers:
+
+```py
+schedule.add_job(
+    report,
+    "interval",
+    minutes=5,
+    args=["metrics"],
+    id="metrics",
+    misfire_grace_time=30,  # a run later than this is skipped; None runs it however late
+    coalesce=True,          # runs missed while no node could run them run once
+    max_instances=1,        # runs of the job at once, on its node
+    replace_existing=True,  # change the job if its definition changed
+)
+schedule.add_job(report, "date", run_date="2027-01-01T00:00:00", args=["new year"])
+schedule.get_job("metrics")
+schedule.remove_job("metrics")
+```
+
+For a time of day, a weekday or the minute of an hour, use
+`every().day.at(...)` and its kin.
+
+## Which node runs a job
+
+Every node runs the same code, so every node registers the same jobs as it
+starts. A job is known by its id, given or taken from its function's name,
+with `#2`, `#3` for the same function registered again; registering a job
+that exists with the same definition changes nothing. `do` changes a job
+whose definition differs, as when the code changed; `add_job` refuses to,
+with `ConflictingIdError`, unless `replace_existing`.
+
+The leader gives each job to a node, the one with the fewest jobs, and
+gives it to another once that node has not answered for three seconds. A
+node claims each run in the log before it runs it, so a run happens on at
+most one node, even across a failover. A node that dies after claiming a
+run loses that run: jobs run at most once per due time, never twice.
+
+A job's function is found by its module and name on the node that runs it,
+as a transaction's is, so it is a function at a module's top level, and
+its arguments are JSON values. Jobs run on threads of the node; a job that
+raises is logged, and runs again when next due. `run_pending()` runs what is
+due on this node at once, in the caller's thread; nothing needs to call it.
+
+A time of day without a time zone is the local time of the node that
+computes the next run. Name the time zone when nodes run in different ones.
+
+---
+
+<!-- source: docs/futures.md -->
+
+# Running tasks
+
+`clusterio.executor(name="default", max_workers=None)` is
+`concurrent.futures.ThreadPoolExecutor` with the cluster's nodes as its
+workers. Every node that makes an executor of a name runs `max_workers`
+threads for it; `submit` on any node gives the task to one of them, on
+whichever node claims it first, and returns a `concurrent.futures.Future`:
+
+```py
+import clusterio
+
+
+def thumbnail(path, width):
+    ...  # runs on whichever node claims it
+    return {"path": path, "width": width}
+
+
+pool = clusterio.executor("images")  # every node: workers for "images"
+future = pool.submit(thumbnail, "cat.png", 200)  # any node
+print(future.result(timeout=30))
+for result in pool.map(thumbnail, ["a.png", "b.png"], [100, 100]):
+    print(result)
+```
+
+`map`, `concurrent.futures.wait` and `as_completed` work as they do with
+any executor. `max_workers=0` makes an executor that only submits, for a
+node that should not run tasks; the default is `ThreadPoolExecutor`'s,
+`min(32, os.cpu_count() + 4)`. `shutdown(wait=True, cancel_futures=False)`
+and `with` stop this node's workers, as `ThreadPoolExecutor`'s do.
+
+A task is a function at a module's top level, which every node has; its
+arguments and result are JSON values, as a transaction's are. An exception
+it raises is raised by `result()`, as the same class when the submitting
+node can make it again, else as a `RuntimeError` that names it.
+
+## Once, at most
+
+Tasks start in the order they were submitted, each claimed by one worker in
+one step, so none runs twice. `cancel()` takes back a task no worker has
+started. While a task runs, its worker renews a lease on it every few
+seconds; if its node dies, or loses the majority, the lease lapses and the
+task fails with `concurrent.futures.BrokenExecutor`. It is not run again,
+since its node may have done part of its work: submit it again if it is
+safe to.
+
+A task's record stays in the data until its submitter has the result. A
+submitter that dies first leaves the records of its tasks behind, in
+`clusterio.tasks:NAME`.
+
+---
+
+<!-- source: docs/testing.md -->
+
+# Testing your app
+
+`clusterio.testing` runs a cluster inside a test: real nodes on ports of
+localhost, with data in a temporary directory, that a test can stop,
+restart and cut off from each other. With pytest, two fixtures make one for
+each test, with nothing to configure: installing clusterio installs them.
+
+## With pytest
+
+`clusterio_node` is a one-node cluster on the test's temporary directory,
+and the module functions use it, so the app's code runs as it would in
+production:
+
+```py
+# app.py
+import clusterio
+
+def place(item):
+    clusterio.counter("orders")[item] += 1
+
+# test_app.py
+import clusterio
+from app import place
+
+def test_place(clusterio_node):
+    place("tea")
+    assert clusterio.counter("orders")["tea"] == 1
+```
+
+`clusterio_cluster` is a `TestCluster` of three nodes with a leader
+elected, which the module functions use. They keep using that node: after
+stopping it, point them at another with `use(clusterio_cluster.leader())`.
+`@pytest.mark.clusterio(size=5)` sizes it:
+
+```py
+import pytest
+from app import place
+
+@pytest.mark.clusterio(size=5)
+def test_an_order_survives_its_leader(clusterio_cluster):
+    place("tea")
+    clusterio_cluster.crash(clusterio_cluster.leader().node)
+    assert clusterio_cluster.leader().counter("orders")["tea"] == 1
+```
+
+## TestCluster
+
+`TestCluster(size=3, data=None, timeout=5.0)` starts nodes `a`, `b`, `c`,
+and so on, each a `clusterio.Cluster`; `cluster["a"]` is one. Without
+pytest, use it in a `with` block:
+
+```python
+from clusterio.testing import TestCluster, eventually
+
+with TestCluster(3, timeout=1.0) as cluster:
+    leader = cluster.leader()
+    leader.dict("orders")["tea"] = 1
+
+    cluster.crash(leader.node)  # dies: nothing it would say on leaving gets out
+    assert cluster.leader().dict("orders")["tea"] == 1
+
+    back = cluster.start(leader.node)  # again, with its data
+    eventually(lambda: back.dict("orders").get("tea") == 1)
+```
+
+| | |
+| --- | --- |
+| `leader(timeout=10)` | The node that leads, once one does and reaches a majority |
+| `followers()` | The other running nodes |
+| `stop(name)`, `crash(name)` | Stop a node as an exiting process does, or as a dying one |
+| `start(name)` | Start a node, or start it again with its data |
+| `isolate(name)` | Cut a node off from every other, both ways |
+| `partition(group, group, ...)` | Let messages through only within each group |
+| `heal()` | Let every message through again |
+| `sync()` | Make each node apply every write completed before |
+
+A write on a node cut off from the majority raises `clusterio.Unavailable`
+after `timeout` seconds: a short `timeout` keeps such tests quick.
+
+## Helpers
+
+`use(node)` makes `node` the one the module functions use, for a `with`
+block, and puts back the one there was. `eventually(check, timeout=10.0)`
+waits until `check()` is true, for what one node sees of another's writes.
+`free_ports(n)` gives ports of localhost free now.
+
+Jobs from [`clusterio.schedule`](scheduling.md) and tasks of an
+[executor](futures.md) run on these nodes as on any.
+
+---
+
+<!-- source: docs/configuration.md -->
+
+# Configuration and CLI
+
+User code never says where the cluster is. The module functions
+(`clusterio.dict`, `clusterio.transaction` and the rest) use a default node
+that reads three environment variables the first time it is used:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `CLUSTERIO_NODE` | This node's name | `local` |
+| `CLUSTERIO_PEERS` | Every node, this one included: `a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000` | this node alone |
+| `CLUSTERIO_DATA` | Directory for the node's SQLite database | `.clusterio/<node>` |
+
+With nothing set, ClusterIO is a one-node cluster on disk, so a script runs
+the same way on a laptop and, with three variables set, across three hosts.
+
+A node listens on the address its own entry in `CLUSTERIO_PEERS` gives, so
+that address must be one the host owns and the other nodes can reach.
+Every node of a new cluster must be given the same peers. Each address is `host:port`, an
+IPv6 host in brackets (`[::1]:7000`), with a port from 1 to 65535; a node
+given another raises `ValueError` before it starts.
+
+## How many nodes
+
+A cluster of `n` nodes keeps working while a majority, more than `n / 2`,
+are up and can reach each other:
+
+| Nodes | Survives the loss of |
+| --- | --- |
+| 1 | none |
+| 3 | 1 |
+| 5 | 2 |
+
+Three is the usual choice. An even number survives no more losses than the
+odd number below it.
+
+## clusterio run
+
+```sh
+clusterio run app:main              # start a node, then call main() from app.py
+clusterio run app.py:main           # the same, by path
+clusterio run app.py                # the function defaults to main
+clusterio run                       # a node that only stores and votes
+clusterio run app:main --node a --peers a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000 --data /var/lib/app
+clusterio run app.py -- --verbose   # app.py sees ["app.py", "--verbose"] in sys.argv
+```
+
+`APP` is `module:function` or `path/to/file.py:function`. `run` starts the
+node, calls the function with no arguments, and stops the node when it
+returns; the function's `int` result is the exit status. Arguments after
+`--` are the app's `sys.argv[1:]`. With no `APP`, the node runs until
+Ctrl-C. A file named as a module that is already imported, such as
+`queue.py`, is refused: rename it.
+
+| Option | Overrides |
+| --- | --- |
+| `--node NAME` | `CLUSTERIO_NODE` |
+| `--peers PEERS` | `CLUSTERIO_PEERS` |
+| `--data DIR` | `CLUSTERIO_DATA` |
+| `--join` | `CLUSTERIO_JOIN=1` |
+
+## Adding members
+
+A running cluster takes new members one at a time. Start the new node with
+`CLUSTERIO_JOIN=1`, and every member and itself in `CLUSTERIO_PEERS`, so it
+knows where they are:
+
+```sh
+CLUSTERIO_NODE=d CLUSTERIO_JOIN=1 \
+CLUSTERIO_PEERS=a=10.0.0.1:7000,b=10.0.0.2:7000,c=10.0.0.3:7000,d=10.0.0.4:7000 \
+clusterio run app:main
+```
+
+It waits, and does not stand for election. Then, on any member:
+
+```py
+clusterio.add_member("d", "10.0.0.4:7000")
+```
+
+The leader appends the new configuration to the log; it counts from then on,
+on each node as it receives it, and the new node gets the log, or a
+snapshot of the data if the log was compacted. `add_member` returns once
+this node has applied the change. Add members one after another: a change
+waits until the last is committed, as Raft's single-server changes require
+(Ongaro's dissertation, §4.1). Two added at once, from different nodes, each
+add to the same members, and the leader takes only one; the other raises
+`Unavailable` once its time is up, and adds its node when called again.
+
+The configuration lives in the log and the data, with each member's
+address: the members do not need restarting, and a node restarts with the
+configuration its data holds. Its `CLUSTERIO_PEERS` may name the first
+members or the newest; an address it gives overrides the one recorded, so a
+node can still move.
+
+A four-node cluster needs three nodes for a majority. Add a member while the
+cluster is healthy: until the new node has caught up, it counts in the
+majority without holding the log. To bring a new node up to date before it
+counts, add it as a [follower](#followers) first.
+
+## Removing members
+
+Members are removed one at a time too, on any member:
+
+```py
+clusterio.remove_member("d")
+```
+
+The remaining members count from the moment the leader appends the change.
+A leader that removes itself leads until the change commits, counting the
+others only, then steps down, and one of the others is elected. The removed
+node is sent nothing more, so it never hears that it was removed: it stands
+for election, and members that hear from a leader ignore it. Stop it. To
+bring it back, start it from new data, with `CLUSTERIO_JOIN=1`, and add it
+again. Removing a node that is not a member does nothing; the last member
+cannot be removed.
+
+## Followers
+
+A follower gets the log and serves reads of its copy of the data, but
+neither votes nor counts in a majority: more readers, or a copy far away,
+without a larger or slower majority. Start it as a node that joins, then, on
+any member:
+
+```py
+clusterio.add_follower("r", "10.0.0.9:7000")
+```
+
+The leader sends it the log, or a snapshot, from then on. A follower
+forwards writes to the leader as any node does, and never stands for
+election. `add_member` makes it a member, which counts once its entry is
+appended; `remove_follower` stops sending it the log. A member removed that
+was a follower before is a follower again. The followers are named in the
+data, so they survive a change of leader; `status()["followers"]` lists them.
+
+## Deploying
+
+Run one node per host, under whatever runs your services (systemd, a
+container orchestrator, a process supervisor), with the variables in the
+unit's environment. Keep `CLUSTERIO_DATA` on a disk that survives restarts:
+a node that restarts with its data rejoins at once, while a node that loses
+its data is a new, empty node with an old name.
+
+A node's data serves one running node: a second node started on it, in
+this process or another, raises `RuntimeError` while the first runs. And
+it serves only that node of that cluster. A node started on data
+written as another node, or with other members (`CLUSTERIO_PEERS` naming
+other nodes), raises `ValueError` rather than vote with another node's state
+or count another cluster's majority. Changing a node's address is fine: only
+the names count. To grow a cluster, [add members](#adding-members); to
+shrink one, [remove them](#removing-members).
+
+ClusterIO's traffic is not encrypted or authenticated. Run it on a private
+network, or a VPN such as WireGuard or Tailscale between the hosts.
+
+---
+
+<!-- source: docs/kubernetes.md -->
+
+# Kubernetes
+
+The Helm chart in [`charts/clusterio`](https://github.com/soasme/clusterio/tree/main/charts/clusterio)
+runs a cluster on Kubernetes, a node per pod. Build an image with Python,
+clusterio and your app, then install the chart from a clone of the
+repository:
+
+```sh
+helm install shop charts/clusterio \
+  --set image.repository=registry.example.com/shop \
+  --set image.tag=1.0 \
+  --set app=shop.app:main
+```
+
+Each pod runs `clusterio run APP`. The chart makes:
+
+- A StatefulSet with a pod per member, `shop-clusterio-0` to `-2`. Each pod's
+  name is its node's name, in `CLUSTERIO_NODE`. The pods start in parallel,
+  since a node serves nothing until a majority is up.
+- A headless Service that gives each pod a stable address,
+  `shop-clusterio-0.shop-clusterio.<namespace>.svc.cluster.local:7000`. Every
+  pod's `CLUSTERIO_PEERS` names each one at its address.
+- A persistent volume per pod, mounted at `/data`, `CLUSTERIO_DATA`. A pod
+  that moves or restarts finds its data again.
+
+| Value | Meaning | Default |
+| --- | --- | --- |
+| `image.repository`, `image.tag` | Your app's image, with clusterio installed | required, `latest` |
+| `app` | What each node runs: `clusterio run APP` | `app:main` |
+| `members` | The cluster's first members, a pod each | `3` |
+| `port` | The port nodes talk on | `7000` |
+| `storage.size`, `storage.storageClass` | Each node's volume | `1Gi`, the cluster's default |
+| `resources`, `extraEnv`, `nodeSelector`, `tolerations`, `affinity` | As for any pod | none |
+
+`members` names the cluster, as `CLUSTERIO_PEERS` does: keep it for the
+cluster's life. A node refuses another whose peers differ, so changing it
+on a running cluster stops its nodes from talking to each other. Scaling a
+running cluster, by [adding](configuration.md#adding-members) and
+[removing](configuration.md#removing-members) members from the chart, is
+on the [roadmap](https://github.com/soasme/clusterio/blob/main/ROADMAP.md).
+Traffic between nodes is neither authenticated nor encrypted: keep it
+inside the cluster's network.
+
+---
+
+<!-- source: docs/embedding.md -->
+
+# Embedding
+
+`Cluster` is the node behind the module functions. Make one to choose the
+configuration in code, or to run more than one node in a process:
+
+```python
+from clusterio import Cluster
+
+with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cluster:
+    users = cluster.dict("users")
+    users["ada"] = 1
+    print(dict(users), cluster.leader)
+```
+
+`peers` lists every node, this one included, as `CLUSTERIO_PEERS` does. An
+argument left out falls back to its environment variable.
+
+## Cluster
+
+```text
+Cluster(node=None, peers=None, data=None, timeout=5.0)
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `node` | This node's name; else `CLUSTERIO_NODE`, else `local` |
+| `peers` | `{name: "host:port"}` for every node; else `CLUSTERIO_PEERS`, else this node alone |
+| `data` | Directory for the database; else `CLUSTERIO_DATA`, else `.clusterio/<node>` |
+| `timeout` | Seconds a write waits for a majority before it raises `Unavailable` |
+
+A `Cluster` starts its node in a background thread when it is made, and
+raises from the constructor if it cannot: `ValueError` if `data` belongs to
+another node or cluster, `RuntimeError` if a running node holds it, and the
+`OSError` or `sqlite3` error if it cannot be opened. It has the module's
+functions as methods (`dict`, `list`, `open`, `listdir`, `remove`,
+`transaction`, `lock`, `semaphore`, `event`, `barrier`, `queue`, `set`,
+`wait_for`, `sync`, `status`, `now`, and `aio`), and:
+
+| | |
+| --- | --- |
+| `leader` | The node this node follows, or `None` during an election |
+| `close()` | Stop the node; `with Cluster(...)` closes it on exit |
+
+## Transactions with a Cluster
+
+`cluster.transaction(fn)` makes a transaction that writes through that
+node. Inside the function, use the module functions: while a transaction
+runs, `clusterio.dict` and the rest read and write the state of the entry
+being applied, whichever node applies it.
+
+```python
+import clusterio
+from clusterio import Cluster
+
+
+def claim(job_id, worker):
+    owners = clusterio.dict("owners")       # the entry's state, on every node
+    if job_id in owners:
+        return False
+    owners[job_id] = worker
+    return True
+
+
+with Cluster(node="a", peers={"a": "127.0.0.1:7002"}, data=".clusterio/a2") as cluster:
+    claim_on_a = cluster.transaction(claim)
+    print(claim_on_a("report", "a"), claim_on_a("report", "b"))   # True False
+```
+
+## In tests
+
+A one-node `Cluster` on a temporary directory is a fast, real cluster for
+unit tests; three in one process test failover. ClusterIO's own tests do
+both: see
+[tests/test_cluster.py](../tests/test_cluster.py).
+
+---
+
+<!-- source: docs/consistency.md -->
+
+# Consistency
+
+## Writes are linearizable
+
+Every write is a Raft log entry. A write returns when the entry is
+committed, that is, stored by a majority, and applied on the node that made
+it. Writes appear to happen one at a time, in an order every node agrees on,
+and each between its call and its return.
+
+## Each operation is atomic
+
+Every write method of a dict, list or set, a file write, and a transaction
+each run as one step on every node. A read followed by a write,
+`d[k] = d[k] + 1`, is two steps, and another node can write in between: put
+them in a [transaction](transactions.md).
+
+## Reads are local
+
+A read is a SQLite query on the node's own copy, with no network round trip.
+It sees every write its own node made, and may lag writes from other nodes
+by the time it takes to replicate them, usually a millisecond or two on a
+LAN. A node cut off from the others keeps serving reads of what it has.
+
+To see every write that completed before, anywhere, call
+`clusterio.sync()` first. It is one write's round trip, a no-op through
+the log; once this node has applied it, a local read is linearizable:
+
+```python
+import clusterio
+
+clusterio.sync()
+print(clusterio.dict("config").get("mode"))
+```
+
+When a decision must see the latest state and act on it in one step, make
+it a transaction: a transaction reads the state as of its place in the
+log, on every node.
+
+## A write needs a majority
+
+Without one, a write raises `clusterio.Unavailable` (a `TimeoutError`)
+after the cluster's `timeout`, 5 seconds by default. The write may still be
+applied later, if the entry reached a node that goes on to lead, so retry
+writes that are safe to repeat, or make them transactions that check
+whether they already happened. It may also have been applied already: a
+node that fell far behind takes a snapshot of the state instead of the
+entries, and the results of the writes in it do not come with it.
+
+A write that is sent again after a lost reply is applied once: each carries
+a request id, and the nodes remember the ids of the last 10,000 entries.
+
+## Durability
+
+Each node stores its log and its state in SQLite in WAL mode with
+`synchronous=FULL`, and an entry and the index it was applied at commit
+together. A node that crashes and restarts applies no entry twice and loses
+none it acknowledged.
+
+## Time
+
+`clusterio.now()` in a transaction is the time the node that made the
+write stamped on its entry, or the latest time of an earlier entry if that
+is later: time in the shared state never goes back, so a lease does not
+come back to life when a node with a slow clock writes. Leases compare it
+with the holders' clocks, so [locks and semaphores](coordination.md#locks-and-semaphores)
+assume the clocks differ by much less than `ttl`. Nothing else depends on
+clocks.
+
+The other side of never going back: one write from a node whose clock is
+far ahead moves the shared time there, and it stays until the other
+clocks catch up. Meanwhile leases granted before last until then, and
+`clusterio.now()` stands still. Keep the nodes' clocks synchronized (NTP,
+chrony), and keep a node whose clock jumped forward out of the cluster.
+
+## Limits
+
+- Members can be added, one at a time, but not removed.
+- Values are read and written whole; a file is held in memory. One write,
+  value and all, is at most 64 MiB of JSON (a file, about 48 MiB); a larger
+  one raises `ValueError`.
+- Traffic between nodes is neither authenticated nor encrypted.
+
+Each can come later without changing the API.
+
+---
+
+<!-- source: docs/examples.md -->
+
+# Examples
+
+Each example is a plain Python module, started with `clusterio run`, and
+each runs in ClusterIO's tests, on one node and on three.
+
+## A key-value server
+
+An etcd-like store over HTTP: `GET`, `PUT`, `DELETE`, and compare-and-set
+with `?prev=`. Run it on three hosts and any of them serves any key.
+
+```sh
+$ PORT=8080 clusterio run examples/kv.py:serve
+$ curl -X PUT localhost:8080/greeting -d hello
+hello
+$ curl -X PUT 'localhost:8080/greeting?prev=hello' -d hi
+hi
+$ curl -X PUT 'localhost:8080/greeting?prev=hello' -d hey     # 409: it changed
+hi
+```
+
+<!-- include: examples/kv.py -->
+
+## A work queue
+
+Producers put jobs on a shared queue; workers on any node get each job
+once.
+
+```sh
+$ clusterio run examples/work_queue.py:produce
+$ clusterio run examples/work_queue.py:work
+```
+
+<!-- include: examples/work_queue.py -->
+
+## A cron scheduler
+
+Every node runs the scheduler, and each job runs once per period, on one
+node, whichever nodes are up. Each node tries to claim the jobs that are
+due; the claim is a transaction keyed by the job and its time slot, so
+exactly one claim wins.
+
+```sh
+$ CLUSTERIO_NODE=a clusterio run examples/cron.py:main
+a runs heartbeat
+a runs report
+```
+
+<!-- include: examples/cron.py -->
+
+## More ideas
+
+- **Leader election**: hold `clusterio.lock("leader")`; the holder does the
+  work, and another takes over within `ttl` if it dies.
+- **Service discovery**: each service writes its address to
+  `clusterio.dict("services")` and renews a timestamp; readers skip stale
+  ones.
+- **Feature flags and configuration**: a `dict` every host reads locally, at
+  the cost of a SQLite query.
+- **Rate limits and quotas**: a transaction that counts requests per key and
+  time slot.
+- **Exactly-once jobs**: claim each job in a transaction before running it,
+  as the cron scheduler does.
+
+---
+
+<!-- source: docs/architecture.md -->
+
+# Architecture
+
+```text
+user code ── Dict / List / File ── Cluster ──┬── reads ──► SQLite (WAL)
+                                             └── writes ─► Raft node ── TCP ── peers
+                                                              │
+                                              apply committed entries
+                                                              ▼
+                                                        SQLite (WAL)
+```
+
+Each host runs a node. The nodes keep one replicated log with Raft and apply
+it, in order, to a SQLite database on each node. Reads query the local
+database; writes append to the log and wait until it is applied.
+
+## Modules
+
+| Module | Role |
+| --- | --- |
+| `clusterio.raft` | The Raft node, with its Temporal Typing specification on it; `RaftSpec`, a model of a cluster; and Raft's decisions as pure functions |
+| `clusterio.replica` | A node with its disk and its clock: stores what the node decides, then sends what it says |
+| `clusterio.store` | SQLite: the term, vote and log, and the tables the log is applied to |
+| `clusterio.data` | `Dict`, `List`, files, `Transaction` and `Lock`: what user code sees |
+| `clusterio.net` | Length-prefixed JSON frames over TCP |
+| `clusterio.cluster` | `Cluster`: runs the node and the network in a background thread |
+| `clusterio.cli` | `clusterio run` |
+
+## A write
+
+1. `users["ada"] = 1` becomes a log entry: an operation, its arguments, a
+   request id and the time.
+2. If this node leads, it appends the entry to its log; if not, it forwards
+   the entry to the leader. The caller waits on a future.
+3. The leader sends the entry to the followers in `AppendEntries`, batched
+   with any others waiting. Once a majority stores it, it is committed, and
+   the leader tells the followers at once, not at the next heartbeat.
+4. Each node applies committed entries in order, in one SQLite transaction
+   per entry together with the index it was applied at.
+5. When the calling node applies the entry, the future resolves with its
+   result.
+
+A write is retried after a lost message; the request id makes the retry
+apply once.
+
+## A transaction
+
+A transaction's entry holds its name, `module:qualname`, and its arguments.
+Each node looks the function up and runs it inside the SQLite transaction
+that applies the entry, with the entry's time as `clusterio.now()`. A
+savepoint undoes its writes if it raises. A context variable tells `Dict`,
+`List` and files whether they run inside an entry (read and write the
+database directly) or outside (read the local copy, write through the log).
+
+## Threads
+
+The node and the network run on an `asyncio` event loop in a background
+thread, so the API is synchronous and works from any thread. A read opens a
+SQLite connection per calling thread; WAL mode lets reads run while the node
+applies entries.
+
+## Raft
+
+The node implements Raft as the [paper](https://raft.github.io/raft.pdf)
+describes it: elections with randomized timeouts, log replication with the
+consistency check, and commitment of entries from the leader's current term
+only. On top of the paper:
+
+- a new leader appends a no-op entry, so it commits its predecessors'
+  entries promptly;
+- a leader that has not heard from a majority for an election timeout steps
+  down;
+- a leader that closes tells its followers its commit index first;
+- followers forward writes to the leader;
+- a node compacts its log (section 7 of the paper): once 10,000 entries it
+  has applied are in its log, it drops all but the last 1,000, as their
+  effects are in its tables. A follower that needs a dropped entry gets the
+  leader's database instead, copied as of one applied index on a thread of
+  its own, and sent in chunks of 1 MiB, each acknowledged. The follower
+  replaces its tables with it in one transaction, keeping the entries of
+  its log after the snapshot's last if they agree with it (Figure 13).
+- members are added one at a time (Ongaro's dissertation, §4.1): a
+  configuration is a log entry naming every member and its address, and each
+  node uses the newest in its log, committed or not. A leader appends one
+  only once the last is committed, and once it has committed an entry of its
+  own term, the fix the dissertation's erratum gives. A joining node starts
+  with no configuration, never stands for election, and takes the cluster's
+  name from the first frame its leader sends.
+
+`raft.Node` is the node and its specification at once: a dataclass whose
+fields are the server's state and whose methods are its actions, with
+Temporal Typing clauses on both. It does no I/O and keeps no time, which is
+what lets Tanny check its bodies. `replica.Replica` wraps it: it loads the
+node from SQLite, stores the term, the vote and any change to the log
+before the node's messages leave, delivers each message to the action for
+its type, and keeps the election and heartbeat timers.
+
+How this is checked is in [Correctness](correctness.md).
+
+---
+
+<!-- source: docs/correctness.md -->
+
+# Correctness
+
+Raft is easy to get almost right, and an almost-right consensus protocol
+loses data in the one interleaving nobody tested. ClusterIO checks itself
+in layers, from the model checker down to real processes on a real
+network. The specification is not a separate document: it is written on the
+code that runs, so what is checked is what runs.
+
+## 1. The node is its own specification
+
+[`clusterio/raft.py`](../src/clusterio/raft.py) holds `Node`, the Raft
+server that runs, written with [Temporal Typing](https://temporal-typing.julin.ai/).
+Its fields are its state and its methods are its actions, and clauses on
+both say what each state and each step must keep:
+
+```py
+@spec(
+    log_in_term_order=Invariant(lambda s: all(t <= s.term for t in s.terms) and ...),
+    leaders_lead=Invariant(lambda s: (s.role == "leader") == (s.leader == s.id)),
+    one_vote_per_term=ActionInvariant(
+        lambda s: implies(prime(s.term) == s.term and s.voted_for != NONE, prime(s.voted_for) == s.voted_for)
+    ),
+    leaders_commit_by_count_only_their_own_term=ActionInvariant(...),
+    ...
+)
+@dataclass
+class Node:
+    id: Constant[str]
+    term: State[int] = 0
+    terms: State[list[int]] = field(default_factory=list)
+    ...
+
+    def receive_append_entries(self, term, source, prev_log_index, ...) -> Annotated[
+        list[Message],
+        Requires(lambda s, term, ...: well_formed(...) and keeps_committed(...)),
+        # Figure 2: reply false if term < currentTerm, and change nothing.
+        Action(lambda s, term, ...: implies(term < s.term, prime(s.terms) == s.terms and ...)),
+    ]:
+        ...
+```
+
+[Tanny](https://tanny.julin.ai/) checks these bodies, the code that runs,
+against these clauses: it delivers every message a model's domains give, in
+every order, from every reachable state, and fails with the steps that
+lead to a state or step that breaks one. The node does no I/O and keeps no
+time, so nothing it does is out of the checker's reach; a `Replica` stores
+what it decides before sending what it says, and calls `timeout` and
+`heartbeat` when their time comes.
+
+| Model | Bounds | States | Run by |
+| --- | --- | --- | --- |
+| `node_models.of_three` | a node of three, terms ≤ 2, logs ≤ 3 entries | 21,910 | `make spec` |
+| `node_models.alone` | a node alone, terms ≤ 3, logs ≤ 4 entries | 29 | `make spec` |
+
+A node alone cannot know what the rest of the cluster guarantees, so its
+actions `Require` it: messages are well formed, as a leader sends them, and
+no leader contradicts an entry the node counted committed, nor sends a
+snapshot that does. The second is Leader Completeness, which the model of a
+cluster checks.
+
+A node's log starts after its snapshot: `base_index` and `base_term` name
+the last entry compacted into it, and the clauses speak of indexes, not of
+positions in a list. `compact` and `receive_snapshot` are actions like the
+others, and two clauses are about them: a snapshot only grows, and no step
+changes an entry the node counted committed, whether it keeps it in its log
+or in its snapshot.
+
+Members are entries too. `configs` says, for each entry, the members it
+names, and the node keeps the newest in `config`; a clause checks it is
+what scanning the log would give, so no step need scan it. Three more say
+that only a member stands for election, that a candidate leads by the
+votes of a majority of its configuration and of no one else, and that a
+leader's configuration changes only by one member more, once its last
+change is committed and it has committed an entry of its own term. These
+are written out, not checked by calling the functions the node runs, which
+would agree with any bug in them. Adding a member is three models: a
+leader adding one, a follower taking the change in entries or a snapshot,
+and a node joining with no configuration at all.
+
+## 2. A cluster is model-checked against Raft's safety properties
+
+Raft's decisions are pure functions over integers at the top of
+`raft.py`, the rules of Figure 2 of the
+[Raft paper](https://raft.github.io/raft.pdf), and the node makes each
+decision with them:
+
+```py
+def grant_vote(term, current_term, log_ok, free):
+    """Whether to vote for a candidate; free says I have not voted for another in this term."""
+    return term == current_term and log_ok and free
+
+def new_commit_index(agreed, agreed_term, current_term, commit_index):
+    """A leader counts replicas only of an entry of its own term (§5.4.2)."""
+    return agreed if agreed > commit_index and agreed_term == current_term else commit_index
+```
+
+`RaftSpec` models a whole cluster with the same functions: every server,
+the actions that change them (time out, request a vote, append entries,
+crash and restart, ...) and a network that loses, repeats, delays and
+reorders messages. It states the five safety properties of the paper's
+Figure 3, each as its own invariant:
+
+| Property | `RaftSpec` invariant |
+| --- | --- |
+| **Election Safety**: at most one leader can be elected in a given term | `election_safety` |
+| **Leader Append-Only**: a leader never overwrites or deletes entries in its log | `leader_append_only` (an action invariant) |
+| **Log Matching**: if two logs contain an entry with the same index and term, the logs are identical up to that index | `log_matching` |
+| **Leader Completeness**: an entry committed in a term is in the logs of the leaders of all later terms | `leader_completeness` |
+| **State Machine Safety**: no two servers apply different entries at the same index | `state_machine_safety` |
+
+Two ghost variables keep the history the properties speak of: who was
+elected in each term, and which entry each server counted as committed, in
+which term. A leader may also send a snapshot of its committed entries, at
+any time: the receiver takes it as Figure 13 of the paper says, keeping its
+own entries after the snapshot's last if it holds that entry. The model
+keeps whole logs, so the properties still speak of every entry, and a
+snapshot replaces a prefix.
+
+A model may also start with fewer servers than it has: an entry adds one,
+and each server counts votes and replicas among the servers of the newest
+configuration in its log. `growing` starts with server 1 alone, which may
+add 2 and then 3, and checks the five properties as the cluster grows. It
+does not show what the rules on changes prevent: with servers only added,
+two majorities that do not overlap take five servers ({2, 3} of a first
+configuration of three, and {1, 4, 5} of one with two servers more), past
+what the model checker can go. The rules themselves are clauses on the
+node, which the simulation below checks on every step.
+
+| Model | Bounds | States | Run by |
+| --- | --- | --- | --- |
+| `two_servers` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 8 messages | 1,085,393 | `make spec`, on every change |
+| `three_servers` | 3 servers, terms ≤ 2, logs ≤ 1 entry, ≤ 8 messages | 772,417 | `make spec-deep`, before a release |
+| `two_servers_ten_messages` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 10 messages | 15,420,471 | `make spec-deep` |
+
+## 3. Running nodes are checked against the same clauses
+
+[`tests/test_raft.py`](../tests/test_raft.py) runs real nodes, with real
+SQLite stores, on a simulated network that loses, repeats and reorders
+messages, while nodes crash and restart. After every step of each of 240
+seeded runs over clusters of 1, 2, 3 and 5 nodes it checks:
+
+- every clause declared on `Node`, read from its source and evaluated on
+  each running node ([`tests/clauses.py`](../tests/clauses.py));
+- the five safety properties, keeping the history they need;
+- that what each node stored is what it decided, so a restart resumes it;
+- that nodes that applied as many entries hold the same state.
+
+Another 120 runs compact the log every three entries and send snapshots in
+small chunks, which the network loses, repeats and reorders like any
+message. After healing, each node's state must be what applying the
+committed entries in order gives, whether it applied them or took a
+snapshot.
+
+Another 160 runs add members as they go: nodes that start outside the
+cluster, and a member that proposes to add one from what it knows, which a
+leader refuses unless it is one member more and the last change is
+committed. Some of them compact the log too, so new members come by
+snapshot.
+
+Then it heals the network and checks that the cluster commits again. A
+scripted test reproduces the paper's Figure 8, where a leader must not
+commit an earlier term's entry by counting replicas.
+
+## 4. The checks are checked
+
+[`tests/mutants.py`](../tests/mutants.py) plants known Raft bugs, one at a
+time, in the decision functions and in the node's bodies: vote twice in a
+term, vote for a stale log, commit an entry of an earlier term, follow the
+leader's commit index past what matched, commit without a majority, take
+half for a majority, append without the log check, keep a conflicting
+entry, forget a vote given, truncate a log's terms but not its values,
+follow a leader of an older term, back up one entry at a time after a
+rejection, forget the term of the last entry compacted, skip entries past a
+snapshot, keep a log that conflicts with a snapshot, take a snapshot
+without counting it committed, change members again before the last change
+commits or before an entry of the leader's term does, count the votes of
+servers that are not members, keep a configuration a leader overwrote, lose
+a snapshot's configuration. `make mutants` fails unless the simulation
+or Tanny catches every one. The fault tests of the next section, alone, catch nine of the first
+twelve; the three they miss need exact interleavings that the simulation
+and the model checker find.
+
+## 5. Real clusters under faults, checked as Jepsen checks databases
+
+[`tests/test_faults.py`](../tests/test_faults.py) runs three nodes over
+TCP while client threads on every node read, write and compare-and-set
+keys, and a nemesis partitions the network, isolates and crashes nodes, and
+drops, delays and repeats messages. Each operation's invocation,
+completion and result go into a history:
+
+- the history of each key, of reads, writes and compare-and-sets in
+  transactions and of local reads after `sync()`, must be linearizable, which
+  [`tests/linearizable.py`](../tests/linearizable.py) decides by the search
+  of Wing and Gong, counting an operation that timed out as one that may or
+  may not have taken effect; the checker itself is tested against brute
+  force on random histories;
+- every acknowledged append must be in the final list, and none twice;
+- after healing, every node must commit again and reach the same state.
+
+This found a bug that no safety check could: a follower far behind took
+one round trip per entry to catch up, as the paper's basic rule has it.
+Followers now say where their log may match, as §5.3 suggests, and a
+regression test counts the round trips.
+
+[`tests/test_durability.py`](../tests/test_durability.py) runs three nodes
+as processes that write as fast as they can while one after another is
+killed with SIGKILL and restarted: of about 10,000 writes acknowledged in a
+run, none may be lost or applied twice. Twenty-four threads across three
+nodes increment one counter through transactions, and the count must be
+exact.
+
+[`tests/test_wire.py`](../tests/test_wire.py) feeds a node random and
+malformed messages: each is either refused, leaving the node unchanged, or
+accepted, keeping every clause of `raft.Node`. Garbage on a real node's
+port, and nodes configured with other peers, are refused. A malformed log
+entry is refused by the leader, and skipped alike by every node that finds
+one; no append-entries frame outgrows the network's limit, however large
+the entries.
+
+## 6. The API is tested against Python
+
+`Dict`, `List`, `Set` and `Queue` run long random sequences of operations
+next to a `dict`, `list`, `set` and `queue.Queue` and must agree after each
+one, exceptions included; `Lock`, `Semaphore`, `Event` and `Barrier` are
+checked against their `threading` namesakes the same way. Real clusters
+over TCP are tested for replication, failover, restarts, every
+coordination type across nodes, and `clusterio run` with several
+processes. Every Python example in the README
+and in these docs runs in the tests.
+
+## 7. Types and lint
+
+`ty` checks the types of the library, and `ruff` its style.
+
+## Running the checks
+
+```sh
+make check      # ruff, ty, the model check, the tests: before every push
+make mutants    # each planted bug must be caught
+make spec-deep  # larger models: before a release
+```
+
+CI runs the lint, the types, the tests and the models of a cluster on every
+pull request and push to main. The node's models and the mutants take
+hours, more than a CI job may, and run on a larger machine when a change
+needs them; `SHARD=k/n` runs every `n`th mutant from the `k`th, to split
+them across processes.
+
+## What is not checked yet
+
+- Liveness: that a cluster with a stable majority elects a leader and
+  commits. The simulation's heal step and the fault tests' convergence
+  test it; the model checker does not.
+- That a cluster of `Node`s refines `RaftSpec`: the two share their
+  decisions, and the simulation checks the five properties on running
+  nodes, but the model checker does not yet run the node's bodies across a
+  cluster.
+- The state machine above the log is tested, not model-checked:
+  transactions, and the coordination types and their leases.
+- Larger models, and checking recorded traces of the node against the
+  specification.
+
+---
+
+<!-- source: docs/api.md -->
+
+# API reference
+
+Everything here is importable from `clusterio`. The module functions use the
+default node, configured by the [environment](configuration.md); a
+[`Cluster`](embedding.md) has the same functions as methods.
+
+Every name is a `str` (`TypeError` otherwise), and every value a JSON
+value of at most 100 nested lists and dicts, with no lone surrogate
+([Values](data.md#values)). Timeouts are taken as `threading` and `queue`
+take them: `None` waits for ever, and NaN raises `ValueError`.
+
+## Data
+
+### clusterio.dict(name)
+
+The dict called `name`, shared by the cluster: a `Dict`, which is a
+`collections.abc.MutableMapping` with `str` keys and JSON values. Each
+write method is atomic; `items()`, `keys()`, `values()` and `copy()` are
+snapshots. See [Shared data](data.md#dict).
+
+### clusterio.list(name)
+
+The list called `name`: a `List`, which is a
+`collections.abc.MutableSequence` of JSON values. Slices can be read, not
+assigned. Each write method is atomic; `sort` takes no `key`. See [Shared data](data.md#list).
+
+### clusterio.open(path, mode="r", encoding=None)
+
+Open the shared file at `path`. Modes are `r`, `w` and `a`, each with or
+without `b`; text modes use `encoding`, UTF-8 by default. A file opened for
+writing is written to the cluster as one write when it is closed, and is
+closed even if that write raises. A path is names joined by `/`, relative,
+none empty, `.` or `..` (`ValueError`). Raises `FileNotFoundError` for a
+missing file in mode `r`, `IsADirectoryError` for a directory, and
+`NotADirectoryError` for a path under a file.
+
+### clusterio.listdir(path="")
+
+The names directly under the directory `path`, sorted, as `os.listdir`.
+`""` or `"/"` is the top; a trailing `/` is allowed. Raises
+`FileNotFoundError` for a missing directory and `NotADirectoryError` for a
+file.
+
+### clusterio.remove(path)
+
+Remove the file at `path`, as `os.remove`. Raises `FileNotFoundError` if
+there is none, and `IsADirectoryError` for a directory.
+
+### clusterio.shelve.open(filename, flag="c", protocol=None, writeback=False)
+
+A `Shelf`, as `shelve.open` gives: a mapping of JSON values every node
+sees, with `sync` and `close`.
+
+### @clusterio.cache, @clusterio.lru_cache(maxsize=128, typed=False)
+
+Keep a function's results for the cluster, as `functools.cache` and
+`functools.lru_cache`, with `cache_info` and `cache_clear`. Both take a
+`cluster=` keyword for a `Cluster` other than the default.
+
+## Coordination
+
+### @clusterio.transaction
+
+Make a module-level function run as one entry of the log, atomically, on
+every node, in log order. Returns a `Transaction`, called as the function
+is. Its arguments and result are JSON values: a result that is not raises,
+and undoes its writes. Raises `TypeError` for a function that is not a
+plain function at a module's top level (a generator, coroutine, method,
+lambda or `functools.partial`). Whatever it raises is raised to the
+caller, or a `RuntimeError` naming it if the caller cannot make it again. See
+[Transactions](transactions.md).
+
+### clusterio.lock(name, ttl=10.0)
+
+The lock called `name`: a `Lock`, as `threading.Lock`, held by one holder
+in the cluster at a time. A lease of `ttl` seconds, renewed every `ttl / 3`
+while held; `ttl` is a positive, finite number. See [Coordination](coordination.md#locks-and-semaphores).
+
+### clusterio.semaphore(name, value=1, ttl=10.0)
+
+The semaphore called `name`: a `Semaphore` of `value` permits, as
+`threading.BoundedSemaphore`, each a lease as a lock is.
+
+### clusterio.rlock(name, ttl=10.0)
+
+The lock called `name` as an `RLock`, `threading.RLock`: the thread that
+holds it takes it again at once, and must release it as many times.
+
+### clusterio.condition(name, lock=None, ttl=10.0)
+
+The condition called `name`: a `Condition`, as `threading.Condition`,
+whose `wait` and `notify` reach every node. `lock` defaults to an `RLock`
+of its own.
+
+### clusterio.bounded_semaphore(name, value=1, ttl=10.0)
+
+`clusterio.semaphore`, which is `threading.BoundedSemaphore` already;
+`BoundedSemaphore` is `Semaphore`.
+
+### clusterio.event(name)
+
+The event called `name`: an `Event`, as `threading.Event`.
+
+### clusterio.barrier(name, parties, timeout=None)
+
+The barrier called `name`: a `Barrier` for `parties` parties, as
+`threading.Barrier`. Raises `clusterio.BrokenBarrierError`. Unlike
+`threading.Barrier`, which takes `0` parties and then never releases its
+waiters, `parties` below 1 raises `ValueError`.
+
+### clusterio.queue(name, maxsize=0)
+
+The queue called `name`: a `Queue` of JSON values, as `queue.Queue`,
+without `task_done` and `join`. Raises `queue.Empty` and `queue.Full`.
+
+### clusterio.lifo_queue(name, maxsize=0), clusterio.priority_queue(name, maxsize=0)
+
+A `LifoQueue` and a `PriorityQueue`, as `queue.LifoQueue` and
+`queue.PriorityQueue`; `clusterio.aio` has both too.
+
+### clusterio.deque(name, maxlen=None)
+
+The deque called `name`: a `Deque`, as `collections.deque`, each end's
+methods one step; with `maxlen`, the last `maxlen` items.
+
+### clusterio.set(name)
+
+The set called `name`: a `Set`, a `collections.abc.MutableSet` of JSON
+values.
+
+### clusterio.counter(name)
+
+The counter called `name`: a `Counter` of `str` keys, as
+`collections.Counter`. `c[k] += n`, `update`, `subtract` and `add(k, n)`
+add in one step; operators and `most_common` read a snapshot.
+
+### clusterio.count(name, start=0, step=1)
+
+The sequence called `name`: a `Count`, an iterator as `itertools.count`
+whose `next` gives each number to one caller, on any node.
+
+### clusterio.executor(name="default", max_workers=None)
+
+An `Executor`, a `concurrent.futures.Executor` whose workers are the
+`max_workers` threads of each node that made one of the name; `submit`
+returns a `concurrent.futures.Future`. A task runs at most once; one whose
+node dies fails with `BrokenExecutor`. See [Running tasks](futures.md).
+
+### clusterio.aio
+
+The coordination types with the interfaces of `asyncio`, and `transaction`,
+`wait_for` and `sync` as coroutines. `Cluster.aio` has the same functions
+for a given node. See [Coordination](coordination.md#with-asyncio).
+
+### clusterio.sync()
+
+Wait until this node has applied every write that completed before the
+call, anywhere in the cluster, so the reads that follow are linearizable.
+One write's round trip; raises `Unavailable` without a majority. See
+[Consistency](consistency.md#reads-are-local).
+
+### clusterio.wait_for(predicate, timeout=None)
+
+Block until `predicate()` is true of this node's copy of the data, calling
+it again each time this node applies entries; `False` if `timeout` passes
+first. Not in a transaction.
+
+### clusterio.now()
+
+The time in seconds since the epoch. Inside a transaction, the time its
+entry was made, the same on every node; outside, `time.time()`.
+
+## Testing
+
+### clusterio.testing.TestCluster(size=3, data=None, timeout=5.0)
+
+Nodes on localhost for a test, with `leader`, `stop`, `crash`, `start`,
+`isolate`, `partition`, `heal` and `sync`. `use(node)` points the module
+functions at a node for a `with` block; `eventually(check)` waits for a
+condition. The pytest fixtures `clusterio_node` and `clusterio_cluster`
+come with clusterio. See [Testing your app](testing.md).
+
+## Nodes
+
+### clusterio.Cluster(node=None, peers=None, data=None, timeout=5.0, join=None)
+
+This process's node of a cluster. It has the functions above as methods,
+and `leader`, `close()` and the context-manager protocol. After `close()`,
+as after a file's, every call raises `RuntimeError`; so do calls waiting on
+the node when it closes, a write waiting for a majority among them. See
+[Embedding](embedding.md). With `join=True`, the node joins a running
+cluster once a member adds it.
+
+### clusterio.add_member(name, address)
+
+Add the node `name`, listening at `address` (`host:port`), to the cluster,
+and wait until this node applies the change. Start the new node first, with
+`CLUSTERIO_JOIN=1`; the leader sends it the data. Members are added one at a
+time. Adding a member already added, at the same address, does nothing; at
+another, raises `ValueError`. Raises `Unavailable` as a write does. See
+[Adding members](configuration.md#adding-members).
+
+### clusterio.remove_member(name)
+
+Remove the member `name` from the cluster, and wait until this node applies
+the change. Members are removed one at a time; a leader that removes itself
+steps down once the change commits. Removing a node that is not a member
+does nothing; removing the last raises `ValueError`. See
+[Removing members](configuration.md#removing-members).
+
+### clusterio.add_follower(name, address), clusterio.remove_follower(name)
+
+Send the log to the node `name`, at `address`, which serves reads and
+forwards writes but neither votes nor counts in a majority; or stop sending
+it. Start the follower first, with `CLUSTERIO_JOIN=1`. Adding a member as a
+follower raises `ValueError`; removing a node that is not a follower does
+nothing. See [Followers](configuration.md#followers).
+
+### clusterio.status()
+
+What this node knows of itself and the cluster, as a dict: `node`, `peers`
+(as configured), `members` (the cluster's members as of this node's log;
+empty on a node yet to join), `followers` (the nodes that get the log and do
+not count),
+`role` (`leader`, `candidate` or `follower`), `term`, `leader`,
+`commit_index`, `applied`, `log_length` (the index of the last entry),
+`snapshot_index` (the last entry compacted away), `heard` (on a leader, the seconds
+since each peer last answered), `halted` (True once the node has stopped
+applying the log, as when it lacks a transaction's code; it still stores
+and votes), `failed` (True once it has stopped altogether) and `closed`. For health checks:
+
+```python
+import clusterio
+
+status = clusterio.status()
+print(status["role"], status["leader"], status["applied"])
+```
+
+### clusterio.Unavailable
+
+Raised by a write that cannot reach a majority within the cluster's
+`timeout`. A subclass of `TimeoutError`. The write may still be applied.
+
+## Environment
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `CLUSTERIO_NODE` | This node's name | `local` |
+| `CLUSTERIO_PEERS` | `name=host:port` for every node, comma-separated | this node alone |
+| `CLUSTERIO_DATA` | Directory for the node's database | `.clusterio/<node>` |
+| `CLUSTERIO_JOIN` | `1` to join a running cluster, once a member adds this node | unset |
+
+## Command line
+
+```text
+clusterio run [APP] [--node NAME] [--peers PEERS] [--data DIR] [--join] [-- ARGS...]
+```
+
+Start a node, call `APP` (`module:function` or `file.py:function`; the
+function defaults to `main`), and stop the node when it returns. See
+[Configuration and CLI](configuration.md#clusterio-run).
+
+---
+
+<!-- source: CHANGELOG.md -->
+
+# Changelog
+
+## 0.5.0
+
+* Add clusterio.testing and pytest fixtures: a cluster in an app's tests, its nodes crashed and cut off at will
+* Add clusterio.executor: concurrent.futures with the cluster's nodes as workers, each task run at most once
+* Add LIFO and priority queues, deque, cache, lru_cache and shelve, as the standard library's
+* Let every commit's tests on main finish: only a pull request's newer push cancels a run
+* Add clusterio.rlock, clusterio.condition and clusterio.bounded_semaphore, as threading's
+* Add clusterio.counter and clusterio.count, as collections.Counter and itertools.count
+* Add a Helm chart: a node per pod, stable names for the peers, a volume per node
+* Take the planted code out when a mutant run is killed or its terminal closes
+* Test that a follower takes the entries past its snapshot from a message that starts before it
+
+## 0.4.1
+
+* Give the release's tests an hour: they take about 40 minutes now
+
+## 0.4.0
+
+* Check that CI lists every model of a cluster, and leaves the node's to the devbox
+* Run the node's models and the mutants on the devbox, not on CI
+* Make the misfire grace test independent of how late a run starts
+* Test that compaction keeps the entries committed but not yet applied
+* Make the schedule tests independent of how late a run starts
+* Answer a member whose address this node has not learned yet
+* Call it ClusterIO in the docs
+* Run the mutants on GitHub Actions, in four shares each
+* Add removing members and followers
+* Add clusterio.schedule: jobs on a schedule, each run once on a node the leader picks
+* Make temporal-typing optional: clusterio has no runtime dependency
+* Add a roadmap: a Helm chart, followers, and removing members
+* Drop the Ecosystem links from the site's navigation
+* Test a leader's batch of values and member changes, and each way a snapshot is refused
+* Refuse a snapshot whose tables have other columns, before the node takes it
+* Test members added at once from two nodes: one is taken, none lost
+* Fuzz a node with entries that change its members, well formed or not
+
+## 0.3.0
+
+* Compact the log once 10,000 applied entries accumulate, keeping the last 1,000
+* Send a peer that needs a compacted entry the leader's store, in acknowledged chunks
+* Add members to a running cluster, one at a time: clusterio.add_member and CLUSTERIO_JOIN
+* Show a node's members, log length and snapshot index in status()
+* Check under faults that members added while nodes crash and the network splits lose nothing
+* Cancel a connection's task accepted as a transport stops
+* Check each model of make spec in a CI job of its own
+
+## 0.2.0
+
+* Give the release's make check 20 minutes: it takes about 9
+* Update the model checks' state counts: the reject hint changed them
+* Add clusterio.aio: Queue, Lock, Semaphore, Event and Barrier as asyncio has them
+* Check under faults that no two lock grants share a fencing token
+* Describe the malformed-entry and frame-size checks in Correctness
+* Raise a transaction's SystemExit to its caller, instead of stopping every node
+* Keep every append-entries frame under the network's limit
+* Skip a malformed log entry on every node alike, and refuse it at the leader
+* Make every change of many set elements one step: |=, -=, &=, ^= and their named methods
+* Make every write method of Dict and List one step, and their many-item reads one read
+* Close the default node when the interpreter exits
+* Stop renewing leases when the node closes, instead of retrying forever
+* Make a closed node refuse every call, and wake what waits on it
+* Cancel a test run superseded by a newer push to the same branch
+* Release a barrier waiter whose timeout races the last arrival
+* Name the traps of determinism in transactions: set order, per-process values, module state, code upgrades
+* Give locks and semaphores fencing tokens
+* Fail a test that hangs after 300 s, with every thread's stack
+* Rewrap net's docstring
+* Bound the messages waiting for a peer by bytes as well as frames
+* Test a queue under faults: no item got twice, none lost but by a get that raised
+* Say what a queue's put and get do when they raise Unavailable
+* Add clusterio.status(): a node's role, term, leader, progress and peers heard, for health checks
+* Refuse a dict key in a value that JSON would turn into a string
+* Kill nodes with SIGKILL mid-write and check no acknowledged write is lost; pass arguments after -- to the app
+* Add clusterio.sync(): reads after it are linearizable
+* Add Semaphore, Event, Barrier, Queue and Set, as threading, queue and set have them, across the cluster
+* Refuse to run a file named as a module that is imported instead
+* Test real clusters under partitions, crashes, loss, delay and repetition, checking linearizability
+* Catch a lagging follower up in a few round trips, not one per entry
+* Refuse frames from nodes configured with other peers, cap frames at 256 MiB, and stop a node whose step fails
+* Drop messages the node's actions do not accept, checked with the functions their Requires use
+* Tell a follower the new commit index when its answer arrives, not at the next heartbeat
+* Send pending writes to a new leader as soon as it is known
+* Add wait_for: block until a predicate holds, woken as entries are applied; locks use it
+* Keep messages queued while a peer is dialled, and dial again after 20 ms
+* Propose set, queue, semaphore, event and barrier, built on waiting for the log
+* Describe the node as its own specification in the README and docs
+* Plant bugs in the node's bodies too, and catch them with the node's models
+* Put the Temporal Typing specification on the Raft node that runs, and check its bodies with Tanny
+* Deploy the docs to clusterio.julin.ai on push to main
+* Rewrite the README: why clusterio, the whole API, guarantees and verification, linking the docs
+* Add the documentation site: a quick start, a guide, examples, internals and an API reference
+* Ignore .claude/ worktrees
+* License all of clusterio under MIT, and describe the spec as written from the Raft paper
+* Commit on followers by the paper's rule, and test the five safety properties on running nodes
+* Write RaftSpec from the Raft paper, and check its five safety properties
+* Install from PyPI: pip install clusterio
+
+## 0.1.0
+
+* Document the release steps, and let bumpversion.py write the changelog
+* Declare spec.py's CC BY-NC-SA 4.0 license in the package metadata, and ship its text
+* Release with scripts/bumpversion.py, and publish tags to PyPI with trusted publishing
+* Link the Tanny issue that keeps the spec and its functions in one module
+* Write the spec's filters as comprehensions again, which Tanny supports
+* Stop a leader appending a pending write again while it still leads the same term
+* Model-check two servers to term 3 in make spec, and three servers in make spec-deep
+* Add AGENTS.md and CHANGELOG.md
+* Run the design doc's examples in the tests too
+* Design transactions, locks and now() for building distributed applications
+* Write the README: the API, configuration, guarantees and how clusterio is verified
+* Run lint, types, the model check and the tests with make check, on Linux and macOS in CI
+* Add examples: an etcd-like key-value server, a work queue and a cron scheduler
+* Satisfy ruff in the tests
+* Test real clusters over TCP: replication, failover, restart, locks, work queues and clusterio run
+* Tell peers the commit index when a leader closes, and send queued messages before closing
+* Test dict, list, files, transactions and locks against the builtins they mirror
+* Test Raft's Figure 8: a leader does not commit an earlier term's entry by count
+* Test the Raft node against the spec's invariants on a faulty network
+* Run Raft over TCP and SQLite behind dict, list, open, transactions and locks
+* Write canonical raft.tla as a Temporal Typing spec that Tanny checks
+* Design the API: dict, list and open shared by a Raft cluster
+* Start clusterio, a uv-managed Python library

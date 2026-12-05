@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture — ClusterIO</title>
+<meta name="description" content="Raft over TCP, a SQLite log and state machine, and a background thread.">
+<link rel="canonical" href="https://clusterio.julin.ai/architecture/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ClusterIO">
+<meta property="og:title" content="Architecture — ClusterIO">
+<meta property="og:description" content="Raft over TCP, a SQLite log and state machine, and a background thread.">
+<meta property="og:url" content="https://clusterio.julin.ai/architecture/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Architecture", "description": "Raft over TCP, a SQLite log and state machine, and a background thread.", "url": "https://clusterio.julin.ai/architecture/", "codeRepository": "https://github.com/soasme/clusterio", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "version": "0.5.0", "author": {"@type": "Person", "name": "Ju Lin"}}</script>
+<script>(function(){try{var t=localStorage.getItem("clusterio-docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-root="../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <polygon points="12,7.5 16.5,15.5 7.5,15.5" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="12" cy="7.5" r="2" fill="var(--accent)"/><circle cx="16.5" cy="15.5" r="2" fill="var(--accent)"/>
+  <circle cx="7.5" cy="15.5" r="2" fill="var(--accent)"/>
+</svg><span>ClusterIO</span><span class="version-tag">0.5.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation"><a href="../index.html">Get Started</a><a href="../data/index.html">Guide</a><a href="../examples/index.html">Examples</a><a href="../architecture/index.html" class="active">Internals</a><a href="../api/index.html">Reference</a></nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/clusterio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar"><div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../index.html">ClusterIO</a></li><li><a href="../quickstart/index.html">Quick start</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Guide</div><ul class="nav-list"><li><a href="../data/index.html">Shared data</a></li><li><a href="../transactions/index.html">Transactions</a></li><li><a href="../coordination/index.html">Coordination</a></li><li><a href="../scheduling/index.html">Scheduling</a></li><li><a href="../futures/index.html">Running tasks</a></li><li><a href="../testing/index.html">Testing your app</a></li><li><a href="../configuration/index.html">Configuration and CLI</a></li><li><a href="../kubernetes/index.html">Kubernetes</a></li><li><a href="../embedding/index.html">Embedding</a></li><li><a href="../consistency/index.html">Consistency</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Examples</div><ul class="nav-list"><li><a href="../examples/index.html">Examples</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../architecture/index.html" class="active">Architecture</a></li><li><a href="../correctness/index.html">Correctness</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../api/index.html">API reference</a></li><li><a href="../changelog/index.html">Changelog</a></li></ul></div></nav>
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Internals</div>
+      <h1>Architecture</h1>
+      <div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>user code ── Dict / List / File ── Cluster ──┬── reads ──► SQLite (WAL)
+                                             └── writes ─► Raft node ── TCP ── peers
+                                                              │
+                                              apply committed entries
+                                                              ▼
+                                                        SQLite (WAL)</code></pre></div>
+<p>Each host runs a node. The nodes keep one replicated log with Raft and apply it, in order, to a SQLite database on each node. Reads query the local database; writes append to the log and wait until it is applied.</p>
+<h2 id="modules">Modules<a class="anchor" href="#modules" aria-label="Link to this section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Module</th><th>Role</th></tr></thead><tbody><tr><td><code>clusterio.raft</code></td><td>The Raft node, with its Temporal Typing specification on it; <code>RaftSpec</code>, a model of a cluster; and Raft's decisions as pure functions</td></tr><tr><td><code>clusterio.replica</code></td><td>A node with its disk and its clock: stores what the node decides, then sends what it says</td></tr><tr><td><code>clusterio.store</code></td><td>SQLite: the term, vote and log, and the tables the log is applied to</td></tr><tr><td><code>clusterio.data</code></td><td><code>Dict</code>, <code>List</code>, files, <code>Transaction</code> and <code>Lock</code>: what user code sees</td></tr><tr><td><code>clusterio.net</code></td><td>Length-prefixed JSON frames over TCP</td></tr><tr><td><code>clusterio.cluster</code></td><td><code>Cluster</code>: runs the node and the network in a background thread</td></tr><tr><td><code>clusterio.cli</code></td><td><code>clusterio run</code></td></tr></tbody></table></div>
+<h2 id="a-write">A write<a class="anchor" href="#a-write" aria-label="Link to this section">#</a></h2>
+<ol><li><code>users[&quot;ada&quot;] = 1</code> becomes a log entry: an operation, its arguments, a request id and the time.</li><li>If this node leads, it appends the entry to its log; if not, it forwards the entry to the leader. The caller waits on a future.</li><li>The leader sends the entry to the followers in <code>AppendEntries</code>, batched with any others waiting. Once a majority stores it, it is committed, and the leader tells the followers at once, not at the next heartbeat.</li><li>Each node applies committed entries in order, in one SQLite transaction per entry together with the index it was applied at.</li><li>When the calling node applies the entry, the future resolves with its result.</li></ol>
+<p>A write is retried after a lost message; the request id makes the retry apply once.</p>
+<h2 id="a-transaction">A transaction<a class="anchor" href="#a-transaction" aria-label="Link to this section">#</a></h2>
+<p>A transaction's entry holds its name, <code>module:qualname</code>, and its arguments. Each node looks the function up and runs it inside the SQLite transaction that applies the entry, with the entry's time as <code>clusterio.now()</code>. A savepoint undoes its writes if it raises. A context variable tells <code>Dict</code>, <code>List</code> and files whether they run inside an entry (read and write the database directly) or outside (read the local copy, write through the log).</p>
+<h2 id="threads">Threads<a class="anchor" href="#threads" aria-label="Link to this section">#</a></h2>
+<p>The node and the network run on an <code>asyncio</code> event loop in a background thread, so the API is synchronous and works from any thread. A read opens a SQLite connection per calling thread; WAL mode lets reads run while the node applies entries.</p>
+<h2 id="raft">Raft<a class="anchor" href="#raft" aria-label="Link to this section">#</a></h2>
+<p>The node implements Raft as the <a href="https://raft.github.io/raft.pdf">paper</a> describes it: elections with randomized timeouts, log replication with the consistency check, and commitment of entries from the leader's current term only. On top of the paper:</p>
+<ul><li>a new leader appends a no-op entry, so it commits its predecessors' entries promptly;</li><li>a leader that has not heard from a majority for an election timeout steps down;</li><li>a leader that closes tells its followers its commit index first;</li><li>followers forward writes to the leader;</li><li>a node compacts its log (section 7 of the paper): once 10,000 entries it has applied are in its log, it drops all but the last 1,000, as their effects are in its tables. A follower that needs a dropped entry gets the leader's database instead, copied as of one applied index on a thread of its own, and sent in chunks of 1 MiB, each acknowledged. The follower replaces its tables with it in one transaction, keeping the entries of its log after the snapshot's last if they agree with it (Figure 13).</li><li>members are added one at a time (Ongaro's dissertation, §4.1): a configuration is a log entry naming every member and its address, and each node uses the newest in its log, committed or not. A leader appends one only once the last is committed, and once it has committed an entry of its own term, the fix the dissertation's erratum gives. A joining node starts with no configuration, never stands for election, and takes the cluster's name from the first frame its leader sends.</li></ul>
+<p><code>raft.Node</code> is the node and its specification at once: a dataclass whose fields are the server's state and whose methods are its actions, with Temporal Typing clauses on both. It does no I/O and keeps no time, which is what lets Tanny check its bodies. <code>replica.Replica</code> wraps it: it loads the node from SQLite, stores the term, the vote and any change to the log before the node's messages leave, delivers each message to the action for its type, and keeps the election and heartbeat timers.</p>
+<p>How this is checked is in <a href="../correctness/index.html">Correctness</a>.</p>
+      <nav class="page-pager" aria-label="Page pagination"><a class="pager-link" href="../examples/index.html">&larr; Examples</a><a class="pager-link" href="../correctness/index.html">Correctness &rarr;</a></nav>
+    </article>
+  </main>
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#modules">Modules</a></li><li><a href="#a-write">A write</a></li><li><a href="#a-transaction">A transaction</a></li><li><a href="#threads">Threads</a></li><li><a href="#raft">Raft</a></li></ul></aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap"><input class="search-input" id="search-input" type="search" placeholder="Search the documentation..." autocomplete="off"></div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+<script src="../assets/docs.js"></script>
+</body>
+</html>
