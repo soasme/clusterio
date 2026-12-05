@@ -1,7 +1,8 @@
 """Coordination across a cluster, with the interfaces of ``threading`` and ``queue``.
 
-``Lock``, ``Semaphore``, ``Event``, ``Barrier``, ``Queue`` and ``Set`` behave
-as their namesakes do between threads, between the nodes of a cluster. Each
+``Lock``, ``RLock``, ``Condition``, ``Semaphore``, ``Event``, ``Barrier``,
+``Queue`` and ``Set`` behave as their namesakes do between threads, between
+the nodes of a cluster. Each
 change is a transaction, so every node agrees on it; a blocking call waits
 for this node to apply a change that may let it through, with no polling.
 
@@ -297,6 +298,222 @@ class Lock(_Leases):
 
     def __repr__(self) -> str:
         return f"clusterio.lock({self.name!r}, ttl={self.ttl})"
+
+    # What a Condition asks of its lock, as threading.Condition does.
+
+    def _is_owned(self) -> bool:
+        return self.token is not None
+
+    def _release_save(self) -> int:
+        self.release()
+        return 1
+
+    def _acquire_restore(self, _: int) -> None:
+        self.acquire()
+
+
+BoundedSemaphore = Semaphore  # a permit released that this object does not hold raises, as BoundedSemaphore's does
+
+
+class RLock:
+    """A lock its holder may take again, as ``threading.RLock``: a ``Lock`` held by one thread of this object.
+
+    The thread that holds it takes it again at once, without the cluster, and
+    must release it as many times; then the cluster's lock is released. It is
+    the lock ``clusterio.lock(name)`` names, a lease of ``ttl`` seconds.
+    """
+
+    def __init__(self, cluster: Getter, name: str, ttl: float = 10.0):
+        self._lock = Lock(cluster, name, ttl)
+        self.name = self._lock.name
+        self.ttl = ttl
+        self._owner: int | None = None
+        self._depth = 0
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if self._owner == threading.get_ident():
+            self._depth += 1
+            return True
+        if not self._lock.acquire(blocking, timeout):
+            return False
+        self._owner, self._depth = threading.get_ident(), 1
+        return True
+
+    def release(self) -> None:
+        if self._owner != threading.get_ident():
+            raise RuntimeError("cannot release un-acquired lock")
+        self._depth -= 1
+        if not self._depth:
+            self._owner = None
+            self._lock.release()
+
+    def locked(self) -> bool:
+        """Whether a holder holds the lock, as this node sees it."""
+        return self._lock.locked()
+
+    @property
+    def token(self) -> int | None:
+        """The fencing token of the lease while held, as ``Lock.token``."""
+        return self._lock.token
+
+    def __enter__(self) -> RLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+    def _is_owned(self) -> bool:
+        return self._owner == threading.get_ident()
+
+    def _release_save(self) -> int:
+        """Release however many times the holder took it; a Condition's wait gives it back so."""
+        depth, self._depth, self._owner = self._depth, 0, None
+        self._lock.release()
+        return depth
+
+    def _acquire_restore(self, depth: int) -> None:
+        self._lock.acquire()
+        self._owner, self._depth = threading.get_ident(), depth
+
+    def __repr__(self) -> str:
+        return f"clusterio.rlock({self.name!r}, ttl={self.ttl})"
+
+
+# Conditions.
+
+
+# The state of a name: {"order": waiters so far, "waiting": {ticket: [until, order]}, "woken": {ticket: until}}.
+
+
+def _condition(name: str) -> builtins.dict[str, Any]:
+    return _state("clusterio.conditions").get(name) or {"order": 0, "waiting": {}, "woken": {}}
+
+
+def _keep(name: str, c: builtins.dict[str, Any]) -> None:
+    """Store the condition, without the tickets of waiters that stopped renewing them: they are gone."""
+    now = _now()
+    c["waiting"] = {t: w for t, w in c["waiting"].items() if w[0] > now}
+    c["woken"] = {t: until for t, until in c["woken"].items() if until > now}
+    _state("clusterio.conditions")[name] = c
+
+
+def _enter(name: str, ticket: str, ttl: float) -> None:
+    """Wait with ``ticket`` for ``ttl`` seconds more: a waiter renews it while it waits."""
+    c = _condition(name)
+    until = _now() + ttl
+    if ticket in c["woken"]:
+        c["woken"][ticket] = until
+    elif ticket in c["waiting"]:
+        c["waiting"][ticket][0] = until
+    else:
+        c["order"] += 1
+        c["waiting"][ticket] = [until, c["order"]]
+    _keep(name, c)
+
+
+def _notify(name: str, n: int) -> int:
+    """Wake the ``n`` waiters that waited longest, all if ``n`` is negative; return how many woke."""
+    c = _condition(name)
+    now = _now()
+    live = sorted((w[1], t) for t, w in c["waiting"].items() if w[0] > now)
+    chosen = live if n < 0 else live[:n]
+    for _, ticket in chosen:
+        c["woken"][ticket] = c["waiting"].pop(ticket)[0]
+    _keep(name, c)
+    return len(chosen)
+
+
+def _leave(name: str, ticket: str) -> bool:
+    """Stop waiting with ``ticket``; whether it was woken."""
+    c = _condition(name)
+    woken = c["woken"].pop(ticket, None) is not None
+    c["waiting"].pop(ticket, None)
+    _keep(name, c)
+    return woken
+
+
+class Condition:
+    """A condition variable shared by the cluster, as ``threading.Condition``.
+
+    ``wait`` releases the lock, waits until another holder of it, on any node,
+    calls ``notify`` or ``notify_all``, then takes the lock again. ``notify(n)``
+    wakes the ``n`` waiters that waited longest. Each waiter renews its place
+    every ``ttl / 3``: one that dies loses it after ``ttl``, so a ``notify``
+    is not spent on it. The lock is an ``RLock`` of its own unless given one.
+    """
+
+    def __init__(self, cluster: Getter, name: str, lock: Lock | RLock | None = None, ttl: float = 10.0):
+        if not 0 < ttl < math.inf:
+            raise ValueError("ttl must be a positive, finite number of seconds")
+        self._cluster = cluster
+        self.name = _name(name)
+        self.ttl = ttl
+        self._lock = lock if lock is not None else RLock(cluster, f"condition:{name}", ttl)
+        self.acquire = self._lock.acquire
+        self.release = self._lock.release
+        self._enter = Transaction(_enter, cluster)
+        self._notify = Transaction(_notify, cluster)
+        self._leave = Transaction(_leave, cluster)
+
+    def __enter__(self) -> bool:
+        return self._lock.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Wait until notified or ``timeout`` seconds pass, holding the lock before and after; whether notified."""
+        if not self._lock._is_owned():
+            raise RuntimeError("cannot wait on un-acquired lock")
+        deadline = _deadline(timeout)
+        ticket = secrets.token_hex(8)
+        self._enter(self.name, ticket, self.ttl)  # before the lock is released: a notify after it finds this waiter
+        saved = self._lock._release_save()
+        try:
+            while not self._cluster().wait_for(lambda: self._woken(ticket), self._step(deadline)):
+                if deadline is not None and time.monotonic() >= deadline:
+                    break
+                self._enter(self.name, ticket, self.ttl)
+        finally:
+            try:
+                woken = self._leave(self.name, ticket)
+            finally:
+                self._lock._acquire_restore(saved)
+        return woken
+
+    def wait_for(self, predicate: Any, timeout: float | None = None) -> Any:
+        """Wait until ``predicate()`` is true, as ``threading.Condition.wait_for``; return its last value."""
+        deadline = _deadline(timeout)
+        result = predicate()
+        while not result:
+            left = _left(deadline)
+            if left is not None and left <= 0:
+                break
+            self.wait(left)
+            result = predicate()
+        return result
+
+    def notify(self, n: int = 1) -> None:
+        if not self._lock._is_owned():
+            raise RuntimeError("cannot notify on un-acquired lock")
+        self._notify(self.name, n)
+
+    def notify_all(self) -> None:
+        if not self._lock._is_owned():
+            raise RuntimeError("cannot notify on un-acquired lock")
+        self._notify(self.name, -1)
+
+    def _woken(self, ticket: str) -> bool:
+        c = Dict(self._cluster, "clusterio.conditions").get(self.name)
+        return c is not None and ticket in c["woken"]
+
+    def _step(self, deadline: float | None) -> float:
+        left = _left(deadline)
+        return self.ttl / 3 if left is None else min(self.ttl / 3, left)
+
+    def __repr__(self) -> str:
+        return f"clusterio.condition({self.name!r}, ttl={self.ttl})"
 
 
 # Events.

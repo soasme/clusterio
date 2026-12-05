@@ -155,6 +155,7 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 | `clusterio.lock(name, ttl=10)` | A lock with a lease, used as `threading.Lock` |
 | `clusterio.semaphore(name, value, ttl=10)` | As `threading.BoundedSemaphore`, each permit a lease |
 | `clusterio.event(name)`, `clusterio.barrier(name, parties)` | As `threading.Event` and `threading.Barrier` |
+| `clusterio.rlock(name)`, `clusterio.condition(name)` | As `threading.RLock` and `threading.Condition`: wait on one host, notify from another |
 | `clusterio.queue(name, maxsize=0)` | As `queue.Queue`: each item to one `get`, on any host |
 | `clusterio.counter(name)`, `clusterio.count(name)` | As `collections.Counter` and `itertools.count`: no count lost, no number twice |
 | `clusterio.aio` | The same coordination types for `asyncio`: `await aio.queue("jobs").get()` |

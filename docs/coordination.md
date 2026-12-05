@@ -105,6 +105,48 @@ with clusterio.lock("writer") as lock:
 print(storage)
 ```
 
+## Re-entrant locks and conditions
+
+`clusterio.rlock(name)` is `threading.RLock`: the thread that holds it may
+take it again, at once and without the cluster, and releases it as many
+times. It is the lock `clusterio.lock(name)` names. `clusterio.semaphore`
+is already `threading.BoundedSemaphore`; `clusterio.bounded_semaphore` is
+another name for it.
+
+`clusterio.condition(name, lock=None, ttl=10.0)` is `threading.Condition`
+across the cluster. `wait` releases the lock, waits until a holder of it on
+any node calls `notify` or `notify_all`, and takes the lock again:
+
+```python
+import threading
+
+import clusterio
+
+jobs = clusterio.list("jobs")
+
+
+def worker():
+    ready = clusterio.condition("jobs")
+    with ready:
+        if ready.wait_for(lambda: len(jobs) > 0, timeout=5):
+            print("took", jobs.pop(0))
+
+
+t = threading.Thread(target=worker)
+t.start()
+ready = clusterio.condition("jobs")
+with ready:
+    jobs.append("resize image 7")
+    ready.notify()
+t.join()
+```
+
+`notify(n)` wakes the `n` waiters that waited longest; `wait` and
+`wait_for` return as `threading.Condition`'s do. A waiter renews its place
+every `ttl / 3`, so one that dies loses it after `ttl` and a `notify` is
+not spent on it. The lock is an `RLock` of the condition's own unless one
+is given: a `clusterio.lock` or `clusterio.rlock`.
+
 ## Events
 
 `set()`, `clear()`, `is_set()` and `wait(timeout=None)`, as

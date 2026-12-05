@@ -70,6 +70,22 @@ while held; `ttl` is a positive, finite number. See [Coordination](coordination.
 The semaphore called `name`: a `Semaphore` of `value` permits, as
 `threading.BoundedSemaphore`, each a lease as a lock is.
 
+### clusterio.rlock(name, ttl=10.0)
+
+The lock called `name` as an `RLock`, `threading.RLock`: the thread that
+holds it takes it again at once, and must release it as many times.
+
+### clusterio.condition(name, lock=None, ttl=10.0)
+
+The condition called `name`: a `Condition`, as `threading.Condition`,
+whose `wait` and `notify` reach every node. `lock` defaults to an `RLock`
+of its own.
+
+### clusterio.bounded_semaphore(name, value=1, ttl=10.0)
+
+`clusterio.semaphore`, which is `threading.BoundedSemaphore` already;
+`BoundedSemaphore` is `Semaphore`.
+
 ### clusterio.event(name)
 
 The event called `name`: an `Event`, as `threading.Event`.

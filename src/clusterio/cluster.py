@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 from . import store
-from .coordination import Barrier, Event, Lock, Queue, Semaphore, Set, _state
+from .coordination import Barrier, BoundedSemaphore, Condition, Event, Lock, Queue, RLock, Semaphore, Set, _state
 from .data import Dict, File, List, Transaction, open_file
 from .net import Transport, fingerprint
 from .replica import Replica, Snapshot
@@ -165,6 +165,15 @@ class Cluster:
 
     def semaphore(self, name: str, value: int = 1, ttl: float = 10.0) -> Semaphore:
         return Semaphore(self._self, name, value, ttl)
+
+    def rlock(self, name: str, ttl: float = 10.0) -> RLock:
+        return RLock(self._self, name, ttl)
+
+    def condition(self, name: str, lock: Lock | RLock | None = None, ttl: float = 10.0) -> Condition:
+        return Condition(self._self, name, lock, ttl)
+
+    def bounded_semaphore(self, name: str, value: int = 1, ttl: float = 10.0) -> BoundedSemaphore:
+        return BoundedSemaphore(self._self, name, value, ttl)
 
     def event(self, name: str) -> Event:
         return Event(self._self, name)

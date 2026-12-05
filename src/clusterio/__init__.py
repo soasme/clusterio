@@ -21,14 +21,27 @@ from . import _temporal_typing
 _temporal_typing.load_raft()
 from . import schedule  # noqa: E402
 from .cluster import Cluster, Unavailable, default, now  # noqa: E402
-from .coordination import Barrier, BrokenBarrierError, Event, Lock, Queue, Semaphore, Set  # noqa: E402
+from .coordination import (  # noqa: E402
+    Barrier,
+    BoundedSemaphore,
+    BrokenBarrierError,
+    Condition,
+    Event,
+    Lock,
+    Queue,
+    RLock,
+    Semaphore,
+    Set,
+)
 from .data import Dict, File, List, Transaction, open_file  # noqa: E402
 from .structures import Count, Counter  # noqa: E402
 
 __all__ = [
     "Barrier",
+    "BoundedSemaphore",
     "BrokenBarrierError",
     "Cluster",
+    "Condition",
     "Count",
     "Counter",
     "Dict",
@@ -36,6 +49,7 @@ __all__ = [
     "List",
     "Lock",
     "Queue",
+    "RLock",
     "Semaphore",
     "Set",
     "Transaction",
@@ -43,6 +57,8 @@ __all__ = [
     "add_follower",
     "add_member",
     "barrier",
+    "bounded_semaphore",
+    "condition",
     "count",
     "counter",
     "dict",
@@ -56,6 +72,7 @@ __all__ = [
     "remove",
     "remove_follower",
     "remove_member",
+    "rlock",
     "schedule",
     "semaphore",
     "set",
@@ -107,6 +124,21 @@ def lock(name: str, ttl: float = 10.0) -> Lock:
 def semaphore(name: str, value: int = 1, ttl: float = 10.0) -> Semaphore:
     """The semaphore called ``name``, of ``value`` permits, each a lease of ``ttl`` seconds. See ``Semaphore``."""
     return Semaphore(default, name, value, ttl)
+
+
+def rlock(name: str, ttl: float = 10.0) -> RLock:
+    """The lock ``name`` as ``threading.RLock``: the thread that holds it may take it again."""
+    return RLock(default, name, ttl)
+
+
+def condition(name: str, lock: Lock | RLock | None = None, ttl: float = 10.0) -> Condition:
+    """The condition ``name``, as ``threading.Condition``: ``wait`` on one node, ``notify`` from another."""
+    return Condition(default, name, lock, ttl)
+
+
+def bounded_semaphore(name: str, value: int = 1, ttl: float = 10.0) -> BoundedSemaphore:
+    """The semaphore ``name``, as ``threading.BoundedSemaphore``: ``clusterio.semaphore`` is one already."""
+    return BoundedSemaphore(default, name, value, ttl)
 
 
 def event(name: str) -> Event:

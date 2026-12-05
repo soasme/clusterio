@@ -40,6 +40,7 @@ MEMBERS = [
 # name: (file, before, after, tests)
 SCHEDULE = ["tests/test_schedule.py"]
 STRUCTURES = ["tests/test_structures.py"]
+CONDITIONS = ["tests/test_conditions.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
     "a node claims a run of another's job": (
@@ -413,6 +414,24 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         '                self._learn(message.get("source"), message.get("address"))\n',
         "",
         MEMBERS,
+    ),
+    "a waiter never renews its place": (
+        "coordination.py",
+        "                    break\n                self._enter(self.name, ticket, self.ttl)\n",
+        "                    break\n",
+        CONDITIONS,
+    ),
+    "notify wakes the newest waiters": (
+        "coordination.py",
+        '    live = sorted((w[1], t) for t, w in c["waiting"].items() if w[0] > now)\n',
+        '    live = sorted(((w[1], t) for t, w in c["waiting"].items() if w[0] > now), reverse=True)\n',
+        CONDITIONS,
+    ),
+    "an rlock's holder cannot take it again": (
+        "coordination.py",
+        "        if self._owner == threading.get_ident():\n            self._depth += 1\n",
+        "        if False:\n            self._depth += 1\n",
+        CONDITIONS,
     ),
     "a count added on top is set instead": (
         "structures.py",
