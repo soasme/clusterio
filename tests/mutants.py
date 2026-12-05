@@ -168,7 +168,9 @@ if __name__ == "__main__":
     default = (
         "uv run pytest -x -q tests/test_members.py::test_a_candidate_counts_only_the_votes_of_members"
         " tests/test_members.py::test_a_node_drops_a_vote_request_from_a_server_not_a_member"
-        " tests/test_members.py::test_a_leader_that_removed_itself_stands_until_the_change_commits tests/test_raft.py"
+        " tests/test_members.py::test_a_leader_that_removed_itself_stands_until_the_change_commits"
+        " tests/test_compaction.py::test_a_follower_takes_the_entries_past_its_snapshot_from_a_message_that_starts_before_it"
+        " tests/test_raft.py"
         " && uv run tanny check --workers 4 --root src tests/specs/node_models.py"
     )
     sys.exit(main(sys.argv[1:] or ["sh", "-c", default]))

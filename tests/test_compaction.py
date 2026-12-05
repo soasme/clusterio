@@ -321,3 +321,13 @@ def test_a_snapshot_is_read_for_its_point_and_configuration_or_refused(tmp_path:
     assert store.snapshot_config(str(not_a_database)) is None
     assert store.snapshot_config(str(no_tables)) is None
     assert store.snapshot_config(str(tmp_path / "missing" / "x.db")) is None
+
+
+def test_a_follower_takes_the_entries_past_its_snapshot_from_a_message_that_starts_before_it() -> None:
+    """Entries up to the snapshot's last are skipped, as committed; those after it are appended."""
+    from clusterio import raft
+
+    b = raft.Node(id="b", members=("a", "b"), term=1, base_index=5, base_term=1, commit_index=5)
+    [reply] = b.receive_append_entries(1, "a", 3, 1, 5, [1] * 5, [f"v{k}" for k in range(4, 9)], [()] * 5)
+    assert reply["success"] and reply["match_index"] == 8
+    assert (b.base_index, b.terms, b.values) == (5, [1, 1, 1], ["v6", "v7", "v8"])
