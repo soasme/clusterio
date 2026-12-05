@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+* Make TestCluster.leader wait until the new leader has applied every completed write, so a read of it sees them
+
 ## 0.5.0
 
 * Add clusterio.testing and pytest fixtures: a cluster in an app's tests, its nodes crashed and cut off at will
