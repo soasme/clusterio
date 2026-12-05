@@ -195,19 +195,19 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Coordination.
     "a semaphore grants one permit too many": (
         "coordination.py",
-        "elif len(holders) < value:",
-        "elif len(holders) <= value:",
+        "elif protocols.may_grant(len(holders), value):",
+        "elif protocols.may_grant(len(holders), value + 1):",
         COORDINATION,
     ),
     "a lapsed lease still counts": (
         "coordination.py",
-        'holders = {p: lease for p, lease in held["holders"].items() if lease[0] > now}',
+        'holders = {p: lease for p, lease in held["holders"].items() if protocols.lease_held(lease[0], now)}',
         'holders = dict(held["holders"])',
         API + COORDINATION,
     ),
     "a lapsed lease is renewed": (
         "coordination.py",
-        'kept = [p for p in permits if p in held["holders"] and held["holders"][p][0] > now]',
+        'kept = [p for p in permits if p in held["holders"] and protocols.lease_held(held["holders"][p][0], now)]',
         'kept = [p for p in permits if p in held["holders"]]',
         STORE,
     ),
@@ -424,10 +424,16 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "                    break\n",
         CONDITIONS,
     ),
+    "a wake is lost on a waiter that died": (
+        "coordination.py",
+        "    for _, ticket in live[: protocols.handed_on(lapsed, len(live))]:\n",
+        "    for _, ticket in live[:0]:\n",
+        CONDITIONS,
+    ),
     "notify wakes the newest waiters": (
         "coordination.py",
-        '    live = sorted((w[1], t) for t, w in c["waiting"].items() if w[0] > now)\n',
-        '    live = sorted(((w[1], t) for t, w in c["waiting"].items() if w[0] > now), reverse=True)\n',
+        "    chosen = live if n < 0 else live[:n]\n",
+        "    chosen = live if n < 0 else live[::-1][:n]\n",
         CONDITIONS,
     ),
     "an rlock's holder cannot take it again": (

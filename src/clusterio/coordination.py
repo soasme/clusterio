@@ -25,7 +25,7 @@ from collections.abc import Iterable, Iterator, MutableSet
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
-from . import store
+from . import protocols, store
 from .data import Dict, Getter, List, Transaction, _name
 
 if TYPE_CHECKING:
@@ -74,10 +74,10 @@ def _acquire(table: str, name: str, value: int, permit: str, ttl: float) -> int:
     if held["value"] != value:
         raise ValueError(f"{name!r} is a semaphore of value {held['value']}, not {value}")
     now = _now()
-    holders = {p: lease for p, lease in held["holders"].items() if lease[0] > now}
+    holders = {p: lease for p, lease in held["holders"].items() if protocols.lease_held(lease[0], now)}  # ty: ignore[invalid-argument-type]
     if permit in holders:
         token = holders[permit][1]
-    elif len(holders) < value:
+    elif protocols.may_grant(len(holders), value):
         held["fence"] += 1
         token = held["fence"]
     else:
@@ -95,7 +95,7 @@ def _renew(table: str, name: str, permits: builtins.list[str], ttl: float) -> bu
     if held is None:
         return []
     now = _now()
-    kept = [p for p in permits if p in held["holders"] and held["holders"][p][0] > now]
+    kept = [p for p in permits if p in held["holders"] and protocols.lease_held(held["holders"][p][0], now)]  # ty: ignore[invalid-argument-type]
     for p in kept:
         held["holders"][p][0] = now + ttl
     sems[name] = held
@@ -392,10 +392,18 @@ def _condition(name: str) -> builtins.dict[str, Any]:
 
 
 def _keep(name: str, c: builtins.dict[str, Any]) -> None:
-    """Store the condition, without the tickets of waiters that stopped renewing them: they are gone."""
+    """Store the condition, without the tickets of waiters that stopped renewing them: they are gone.
+
+    A woken waiter gone before it left passes its wake to the waiter that waited longest, so a notify is not
+    lost while another waits. ConditionSpec checks it (clusterio.protocols).
+    """
     now = _now()
-    c["waiting"] = {t: w for t, w in c["waiting"].items() if w[0] > now}
-    c["woken"] = {t: until for t, until in c["woken"].items() if until > now}
+    lapsed = sum(1 for until in c["woken"].values() if not protocols.lease_held(until, now))  # ty: ignore[invalid-argument-type]
+    live = sorted((w[1], t) for t, w in c["waiting"].items() if protocols.lease_held(w[0], now))  # ty: ignore[invalid-argument-type]
+    c["woken"] = {t: until for t, until in c["woken"].items() if protocols.lease_held(until, now)}  # ty: ignore[invalid-argument-type]
+    for _, ticket in live[: protocols.handed_on(lapsed, len(live))]:
+        c["woken"][ticket] = c["waiting"].pop(ticket)[0]
+    c["waiting"] = {t: w for t, w in c["waiting"].items() if protocols.lease_held(w[0], now)}  # ty: ignore[invalid-argument-type]
     _state("clusterio.conditions")[name] = c
 
 
@@ -417,7 +425,7 @@ def _notify(name: str, n: int) -> int:
     """Wake the ``n`` waiters that waited longest, all if ``n`` is negative; return how many woke."""
     c = _condition(name)
     now = _now()
-    live = sorted((w[1], t) for t, w in c["waiting"].items() if w[0] > now)
+    live = sorted((w[1], t) for t, w in c["waiting"].items() if protocols.lease_held(w[0], now))  # ty: ignore[invalid-argument-type]
     chosen = live if n < 0 else live[:n]
     for _, ticket in chosen:
         c["woken"][ticket] = c["waiting"].pop(ticket)[0]

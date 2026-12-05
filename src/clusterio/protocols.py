@@ -11,18 +11,55 @@ make them with these, and so do the specifications below, ``LeaseSpec``,
 The specifications model the records alone, with time as a count that steps
 forward: what a node believes, and when it acts, is any order of the steps,
 so a node that pauses, dies or is cut off is a node whose steps do not come.
+
+The functions take times and nodes as ``int``, as Tanny models them: ticks,
+and nodes numbered from 1. The code passes seconds as ``float`` and nodes by
+name, which they compare alike. They keep to what Tanny translates (0.4):
+no parameter assigned again in a body, and a conditional expression in an
+action names the value of each field it may change on both branches.
 """
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal, Protocol
+
+from temporal_typing import (
+    Action,
+    ActionInvariant,
+    Constant,
+    Ghost,
+    Init,
+    Invariant,
+    Requires,
+    State,
+    implies,
+    prime,
+    spec,
+)
 
 # Leases: a lock's and a semaphore's permits, a waiter's place, a task's run, a submitter's interest.
 
 
-def lease_held(until: float, now: float) -> bool:
+def lease_held(until: int, now: int) -> bool:
     """Whether a lease that lasts until ``until`` holds at ``now``: renewed in time, it holds on."""
     return until > now
+
+
+def may_grant(held: int, value: int) -> bool:
+    """Whether a lease can be granted, ``held`` of a semaphore's ``value`` permits being held."""
+    return held < value
+
+
+# A condition's waiters: each waits with a lease on its place, renewed while it waits; notify moves the oldest
+# live waiters to woken, each with the lease it had.
+
+
+def handed_on(lapsed: int, live: int) -> int:
+    """Of ``lapsed`` woken waiters gone before they left, how many wakes pass to the ``live`` waiters still waiting.
+
+    Each: a wake is not lost on a waiter that died, or paused past its lease, while another waits.
+    """
+    return min(lapsed, live)
 
 
 # Tasks of an executor: pending, then running on one node, then done or failed; or cancelled before it starts.
@@ -30,22 +67,22 @@ def lease_held(until: float, now: float) -> bool:
 TaskState = Literal["none", "pending", "running", "done", "failed", "cancelled"]
 
 
-def task_lapses(state: str, until: float, now: float) -> bool:
+def task_lapses(state: str, until: int, now: int) -> bool:
     """Whether a running task's node stopped renewing it: it fails, and is never run again."""
     return state == "running" and not lease_held(until, now)
 
 
-def task_abandoned(state: str, submitted_until: float, now: float) -> bool:
+def task_abandoned(state: str, submitted_until: int, now: int) -> bool:
     """Whether a task's submitter is gone: its record goes, unless it is running, when it goes once finished."""
     return state != "running" and not lease_held(submitted_until, now)
 
 
-def may_finish(state: str, owner: str | int, node: str | int) -> bool:
+def may_finish(state: str, owner: int, node: int) -> bool:
     """Whether ``node`` may record a task's outcome: only while it runs there, so a task that lapsed stays failed."""
     return state == "running" and owner == node
 
 
-def may_renew(state: str, owner: str | int, node: str | int, until: float, now: float) -> bool:
+def may_renew(state: str, owner: int, node: int, until: int, now: int) -> bool:
     return may_finish(state, owner, node) and lease_held(until, now)
 
 
@@ -56,3 +93,472 @@ def may_cancel(state: str) -> bool:
 
 def final(state: str) -> bool:
     return state == "done" or state == "failed" or state == "cancelled"
+
+
+def after_lapse(state: str, until: int, submitted_until: int, now: int) -> str:
+    """A task's state once settled at ``now``: failed if its lease lapsed, "none" if its submitter is gone."""
+    settled = "failed" if task_lapses(state, until, now) else state
+    return "none" if task_abandoned(settled, submitted_until, now) else settled
+
+
+# The specifications. Each names its parties 1..n, and counts time from 0.
+
+
+def ids(n: int) -> list[int]:
+    return list(range(1, n + 1))
+
+
+def oldest_pending(state: dict[int, TaskState], order: dict[int, int], t: int) -> bool:
+    """Whether ``t`` is the pending task submitted first, the one a claim takes."""
+    return state[t] == "pending" and all(state[u] != "pending" or order[t] <= order[u] for u in state)
+
+
+# An executor's tasks: one submitter, ``workers`` nodes that claim and run them, each task submitted once. Ghost
+# ``runs`` counts the times each task started running, on any node; ``outcome_by`` is the node whose outcome a
+# task's record holds.
+
+
+@spec(
+    init=Init(
+        lambda s: (
+            s.now == 0
+            and s.state == {t: "none" for t in ids(s.tasks)}
+            and s.owner == {t: 0 for t in ids(s.tasks)}
+            and s.until == {t: 0 for t in ids(s.tasks)}
+            and s.order == {t: 0 for t in ids(s.tasks)}
+            and s.submitted_until == 0
+            and s.submitters == 1
+            and s.alive == {i: True for i in ids(s.workers)}
+            and s.working == {i: frozenset() for i in ids(s.workers)}
+            and s.submitted == frozenset()
+            and s.runs == {t: 0 for t in ids(s.tasks)}
+            and s.outcome_by == {t: 0 for t in ids(s.tasks)}
+        )
+    ),
+    # No task runs twice, on one node or two, whatever dies, pauses or lapses.
+    at_most_once=Invariant(lambda s: all(s.runs[t] <= 1 for t in ids(s.tasks))),
+    # No two workers believe they run the same task.
+    one_runner=Invariant(lambda s: all(sum(1 for i in ids(s.workers) if t in s.working[i]) <= 1 for t in ids(s.tasks))),
+    # A cancelled task never ran, and a running one is running for the first time.
+    cancelled_never_ran=Invariant(
+        lambda s: all(implies(s.state[t] == "cancelled", s.runs[t] == 0) for t in ids(s.tasks))
+    ),
+    # A task done was done by the node that ran it, not by one whose lease lapsed and another's.
+    done_by_its_runner=Invariant(
+        lambda s: all(
+            implies(s.state[t] == "done", s.runs[t] == 1 and s.outcome_by[t] == s.owner[t]) for t in ids(s.tasks)
+        )
+    ),
+    # A task's outcome, once recorded, stays until its record goes.
+    outcomes_stay=ActionInvariant(
+        lambda s: all(
+            implies(final(s.state[t]), prime(s.state[t]) == s.state[t] or prime(s.state[t]) == "none")
+            for t in ids(s.tasks)
+        )
+    ),
+)
+class TaskSpec(Protocol):
+    workers: Constant[int]
+    tasks: Constant[int]
+    ttl: Constant[int]
+    now: State[int]
+    state: State[dict[int, TaskState]]
+    owner: State[dict[int, int]]
+    until: State[dict[int, int]]
+    order: State[dict[int, int]]
+    submitted_until: State[int]
+    submitters: State[int]  # 1 while the submitter lives, 0 once it died
+    alive: State[dict[int, bool]]
+    working: State[dict[int, frozenset[int]]]
+    submitted: Ghost[frozenset[int]]
+    runs: Ghost[dict[int, int]]
+    outcome_by: Ghost[dict[int, int]]
+
+    def tick(self) -> Annotated[None, Action(lambda s: prime(s.now) == s.now + 1)]: ...
+
+    # The submitter.
+
+    def submit(
+        self, t: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, t: t in ids(s.tasks) and s.submitters == 1 and t not in s.submitted),
+        Action(
+            lambda s, t: (
+                prime(s.state) == {**s.state, t: "pending"}
+                and prime(s.order) == {**s.order, t: len(s.submitted) + 1}
+                and prime(s.submitted_until) == s.now + s.ttl
+                and prime(s.submitted) == s.submitted | {t}
+            )
+        ),
+    ]: ...
+
+    def attend(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.submitters == 1),
+        Action(lambda s: prime(s.submitted_until) == s.now + s.ttl),
+    ]: ...
+
+    def cancel(
+        self, t: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, t: t in ids(s.tasks) and s.submitters == 1 and may_cancel(s.state[t])),
+        Action(lambda s, t: prime(s.state) == {**s.state, t: "cancelled"}),
+    ]: ...
+
+    def forget(
+        self, t: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, t: t in ids(s.tasks) and s.submitters == 1 and final(s.state[t])),
+        Action(lambda s, t: prime(s.state) == {**s.state, t: "none"}),
+    ]: ...
+
+    def submitter_dies(
+        self,
+    ) -> Annotated[None, Requires(lambda s: s.submitters == 1), Action(lambda s: prime(s.submitters) == 0)]: ...
+
+    # The workers.
+
+    def claim(
+        self, i: int, t: int
+    ) -> Annotated[
+        None,
+        Requires(
+            lambda s, i, t: (
+                i in ids(s.workers) and t in ids(s.tasks) and s.alive[i] and oldest_pending(s.state, s.order, t)
+            )
+        ),
+        Action(
+            lambda s, i, t: (
+                prime(s.state) == {**s.state, t: "running"}
+                and prime(s.owner) == {**s.owner, t: i}
+                and prime(s.until) == {**s.until, t: s.now + s.ttl}
+                and prime(s.working) == {**s.working, i: s.working[i] | {t}}
+                and prime(s.runs) == {**s.runs, t: s.runs[t] + 1}
+            )
+        ),
+    ]: ...
+
+    def renew(
+        self, i: int, t: int
+    ) -> Annotated[
+        None,
+        Requires(
+            lambda s, i, t: (
+                i in ids(s.workers)
+                and t in s.working[i]
+                and s.alive[i]
+                and may_renew(s.state[t], s.owner[t], i, s.until[t], s.now)
+            )
+        ),
+        Action(lambda s, i, t: prime(s.until) == {**s.until, t: s.now + s.ttl}),
+    ]: ...
+
+    def finish(
+        self, i: int, t: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, i, t: i in ids(s.workers) and t in s.working[i] and s.alive[i]),
+        Action(
+            lambda s, i, t: (
+                prime(s.working) == {**s.working, i: s.working[i] - {t}}
+                and prime(s.state) == ({**s.state, t: "done"} if may_finish(s.state[t], s.owner[t], i) else s.state)
+                and prime(s.outcome_by)
+                == ({**s.outcome_by, t: i} if may_finish(s.state[t], s.owner[t], i) else s.outcome_by)
+            )
+        ),
+    ]: ...
+
+    def crash(
+        self, i: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, i: i in ids(s.workers) and s.alive[i]),
+        Action(
+            lambda s, i: prime(s.alive) == {**s.alive, i: False} and prime(s.working) == {**s.working, i: frozenset()}
+        ),
+    ]: ...
+
+    def restart(
+        self, i: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, i: i in ids(s.workers) and not s.alive[i]),
+        Action(lambda s, i: prime(s.alive) == {**s.alive, i: True}),
+    ]: ...
+
+    # Any node's write that settles the tasks: a claim, a renewal or a finish does it too.
+
+    def lapse(
+        self,
+    ) -> Annotated[
+        None,
+        Action(
+            lambda s: (
+                prime(s.state)
+                == {t: after_lapse(s.state[t], s.until[t], s.submitted_until, s.now) for t in ids(s.tasks)}
+            )
+        ),
+    ]: ...
+
+
+# A semaphore's leases, a lock's when ``value`` is 1: ``clients`` each with one permit. ``holders`` is the
+# record, client -> until (0: none); ``tokens`` the fencing token of each grant; ``believes`` the token a client
+# believes it holds, which lags the record: a client learns it lost its lease only when a renewal fails. A client
+# that believes it holds a lease it lost is what fencing tokens are for: a resource that refuses tokens lower than
+# the highest it has seen refuses that client's writes once the next holder's token has reached it.
+
+
+@spec(
+    init=Init(
+        lambda s: (
+            s.now == 0
+            and s.fence == 0
+            and s.holders == {c: 0 for c in ids(s.clients)}
+            and s.tokens == {c: 0 for c in ids(s.clients)}
+            and s.believes == {c: 0 for c in ids(s.clients)}
+        )
+    ),
+    # At no time do more clients hold a lease than there are permits.
+    exclusion=Invariant(lambda s: sum(1 for c in ids(s.clients) if lease_held(s.holders[c], s.now)) <= s.value),
+    # Each grant has a token of its own, higher than every one before.
+    tokens_unique=Invariant(
+        lambda s: all(
+            implies(a != b and s.tokens[a] != 0, s.tokens[a] != s.tokens[b]) and s.tokens[a] <= s.fence
+            for a in ids(s.clients)
+            for b in ids(s.clients)
+        )
+    ),
+    # Tokens only grow: a later grant's token is higher than every earlier one's.
+    tokens_grow=ActionInvariant(lambda s: prime(s.fence) >= s.fence),
+)
+class LeaseSpec(Protocol):
+    clients: Constant[int]
+    value: Constant[int]
+    ttl: Constant[int]
+    now: State[int]
+    fence: State[int]
+    holders: State[dict[int, int]]
+    tokens: State[dict[int, int]]
+    believes: State[dict[int, int]]
+
+    def tick(self) -> Annotated[None, Action(lambda s: prime(s.now) == s.now + 1)]: ...
+
+    def acquire(
+        self, c: int
+    ) -> Annotated[
+        None,
+        Requires(
+            lambda s, c: (
+                c in ids(s.clients)
+                and s.believes[c] == 0
+                and may_grant(sum(1 for d in ids(s.clients) if lease_held(s.holders[d], s.now)), s.value)
+            )
+        ),
+        Action(
+            lambda s, c: (
+                prime(s.fence) == s.fence + 1
+                and prime(s.holders) == {**s.holders, c: s.now + s.ttl}
+                and prime(s.tokens) == {**s.tokens, c: s.fence + 1}
+                and prime(s.believes) == {**s.believes, c: s.fence + 1}
+            )
+        ),
+    ]: ...
+
+    def renew(
+        self, c: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, c: c in ids(s.clients) and s.believes[c] != 0 and lease_held(s.holders[c], s.now)),
+        Action(lambda s, c: prime(s.holders) == {**s.holders, c: s.now + s.ttl}),
+    ]: ...
+
+    def learn_lapsed(
+        self, c: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, c: c in ids(s.clients) and s.believes[c] != 0 and not lease_held(s.holders[c], s.now)),
+        Action(lambda s, c: prime(s.believes) == {**s.believes, c: 0}),
+    ]: ...
+
+    def release(
+        self, c: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, c: c in ids(s.clients) and s.believes[c] != 0),
+        Action(lambda s, c: prime(s.holders) == {**s.holders, c: 0} and prime(s.believes) == {**s.believes, c: 0}),
+    ]: ...
+
+
+# A condition: ``waiters`` threads, on any nodes, each waiting or not. ``waiting`` and ``woken`` hold each waiter's
+# lease, -1 when it has none there; ``order`` when it took its place. A waiter's pause is steps of it that do not
+# come: its lease lapses, and the record drops it. Ghost ``lost`` counts wakes that vanished while a live waiter
+# could have taken them: a notify that wakes no one who waits.
+
+
+def rank(waiting: dict[int, int], order: dict[int, int], now: int, w: int) -> int:
+    """How many live waiters took their place before ``w``."""
+    return sum(1 for u in sorted(waiting) if waiting[u] != -1 and lease_held(waiting[u], now) and order[u] < order[w])
+
+
+def live(waiting: dict[int, int], now: int, w: int) -> bool:
+    return waiting[w] != -1 and lease_held(waiting[w], now)
+
+
+def live_count(waiting: dict[int, int], now: int) -> int:
+    return sum(1 for u in sorted(waiting) if live(waiting, now, u))
+
+
+def lapsed_count(woken: dict[int, int], now: int) -> int:
+    return sum(1 for u in sorted(woken) if woken[u] != -1 and not lease_held(woken[u], now))
+
+
+def chosen(waiting: dict[int, int], order: dict[int, int], now: int, w: int, n: int) -> bool:
+    """Whether ``notify(n)`` wakes ``w``: live, and among the ``n`` that took their places first; all if n < 0."""
+    return live(waiting, now, w) and (n < 0 or rank(waiting, order, now, w) < n)
+
+
+def heir(waiting: dict[int, int], woken: dict[int, int], order: dict[int, int], now: int, w: int) -> bool:
+    """Whether ``w`` takes the wake of a woken waiter that lapsed."""
+    return live(waiting, now, w) and rank(waiting, order, now, w) < handed_on(
+        lapsed_count(woken, now), live_count(waiting, now)
+    )
+
+
+@spec(
+    init=Init(
+        lambda s: (
+            s.now == 0
+            and s.waiting == {w: -1 for w in ids(s.waiters)}
+            and s.woken == {w: -1 for w in ids(s.waiters)}
+            and s.order == {w: 0 for w in ids(s.waiters)}
+            and s.next_order == 1
+            and s.active == {w: False for w in ids(s.waiters)}
+            and s.lost == 0
+        )
+    ),
+    # A waiter is waiting or woken, never both.
+    one_place=Invariant(lambda s: all(s.waiting[w] == -1 or s.woken[w] == -1 for w in ids(s.waiters))),
+    # Every wake reaches a waiter that waits, as long as one does.
+    no_lost_wakeup=Invariant(lambda s: s.lost == 0),
+    # A wake goes to a waiter whose lease holds.
+    woken_live=ActionInvariant(
+        lambda s: all(
+            implies(s.woken[w] == -1 and prime(s.woken[w]) != -1, lease_held(prime(s.woken[w]), s.now))
+            for w in ids(s.waiters)
+        )
+    ),
+)
+class ConditionSpec(Protocol):
+    waiters: Constant[int]
+    ttl: Constant[int]
+    now: State[int]
+    waiting: State[dict[int, int]]
+    woken: State[dict[int, int]]
+    order: State[dict[int, int]]
+    next_order: State[int]
+    active: State[dict[int, bool]]
+    lost: Ghost[int]
+
+    def tick(self) -> Annotated[None, Action(lambda s: prime(s.now) == s.now + 1)]: ...
+
+    def enter(
+        self, w: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, w: w in ids(s.waiters) and not s.active[w]),
+        Action(
+            lambda s, w: (
+                prime(s.active) == {**s.active, w: True}
+                and prime(s.waiting) == {**s.waiting, w: s.now + s.ttl}
+                and prime(s.order) == {**s.order, w: s.next_order}
+                and prime(s.next_order) == s.next_order + 1
+            )
+        ),
+    ]: ...
+
+    def renew(
+        self, w: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, w: w in ids(s.waiters) and s.active[w]),
+        Action(
+            lambda s, w: (
+                prime(s.woken) == ({**s.woken, w: s.now + s.ttl} if s.woken[w] != -1 else s.woken)
+                and prime(s.waiting) == (s.waiting if s.woken[w] != -1 else {**s.waiting, w: s.now + s.ttl})
+                and prime(s.order)
+                == ({**s.order, w: s.next_order} if s.woken[w] == -1 and s.waiting[w] == -1 else s.order)
+                and prime(s.next_order)
+                == (s.next_order + 1 if s.woken[w] == -1 and s.waiting[w] == -1 else s.next_order)
+            )
+        ),
+    ]: ...
+
+    def leave(
+        self, w: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, w: w in ids(s.waiters) and s.active[w]),
+        Action(
+            lambda s, w: (
+                prime(s.active) == {**s.active, w: False}
+                and prime(s.waiting) == {**s.waiting, w: -1}
+                and prime(s.woken) == {**s.woken, w: -1}
+            )
+        ),
+    ]: ...
+
+    def notify(
+        self, n: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, n: n == -1 or n == 1 or n == 2),
+        Action(
+            lambda s, n: (
+                prime(s.woken)
+                == {
+                    w: (s.waiting[w] if chosen(s.waiting, s.order, s.now, w, n) else s.woken[w]) for w in ids(s.waiters)
+                }
+                and prime(s.waiting)
+                == {w: (-1 if chosen(s.waiting, s.order, s.now, w, n) else s.waiting[w]) for w in ids(s.waiters)}
+            )
+        ),
+    ]: ...
+
+    # What every transaction on the condition does first: drop the leases that lapsed.
+
+    def prune(
+        self,
+    ) -> Annotated[
+        None,
+        Action(
+            lambda s: (
+                prime(s.woken)
+                == {
+                    w: (
+                        s.waiting[w]
+                        if heir(s.waiting, s.woken, s.order, s.now, w)
+                        else (-1 if s.woken[w] != -1 and not lease_held(s.woken[w], s.now) else s.woken[w])
+                    )
+                    for w in ids(s.waiters)
+                }
+                and prime(s.waiting)
+                == {
+                    w: (
+                        -1
+                        if heir(s.waiting, s.woken, s.order, s.now, w) or not live(s.waiting, s.now, w)
+                        else s.waiting[w]
+                    )
+                    for w in ids(s.waiters)
+                }
+                and prime(s.lost)
+                == s.lost
+                + min(lapsed_count(s.woken, s.now), live_count(s.waiting, s.now))
+                - handed_on(lapsed_count(s.woken, s.now), live_count(s.waiting, s.now))
+            )
+        ),
+    ]: ...

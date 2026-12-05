@@ -180,3 +180,21 @@ def test_a_node_waits_and_another_notifies(tmp_path: Path) -> None:
 
 def test_a_bounded_semaphore_is_a_semaphore() -> None:
     assert clusterio.BoundedSemaphore is clusterio.Semaphore
+
+
+def test_a_wake_passes_on_when_the_waiter_woken_dies_before_it_leaves(one: Cluster) -> None:
+
+    cond = one.condition("handoff", ttl=0.6)
+    one.transaction(_enter)("handoff", "a waiter that dies", 0.6)  # waits longest, then never renews
+    woken: list[bool] = []
+
+    def wait() -> None:
+        with cond:
+            woken.append(cond.wait(timeout=10))
+
+    waiter = in_thread(wait)
+    eventually(lambda: len(one.dict("clusterio.conditions")["handoff"]["waiting"]) == 2)
+    with cond:
+        cond.notify()  # wakes the one that waited longest: the one that died
+    waiter.join(10)
+    assert woken == [True]  # its wake passed on once its lease lapsed

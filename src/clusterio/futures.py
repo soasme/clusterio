@@ -79,16 +79,15 @@ def _lapse(name: str) -> None:
     """Fail the running tasks whose node stopped renewing them, and drop those whose submitter is gone."""
     tasks, submitters = _tasks(name), _submitters(name)
     now = _now()
-    t: builtins.dict[str, Any]
     for task, t in builtins.list(tasks.items()):
-        if protocols.task_lapses(t["state"], t.get("until", 0), now):
-            t = {**t, "state": "failed", "error": builtins.list(_lost(t["node"]))}
-            tasks[task] = t
-        if protocols.task_abandoned(t["state"], submitters.get(t.get("by"), 0), now):
+        state = protocols.after_lapse(t["state"], t.get("until", 0), submitters.get(t.get("by"), 0), now)  # ty: ignore[invalid-argument-type]
+        if state == "none":
             del tasks[task]
+        elif state != t["state"]:  # lapsed: failed
+            tasks[task] = {**t, "state": state, "error": builtins.list(_lost(t["node"]))}
     waiting = {t.get("by") for t in tasks.values()}
     for by, until in builtins.list(submitters.items()):
-        if not protocols.lease_held(until, now) and by not in waiting:
+        if not protocols.lease_held(until, now) and by not in waiting:  # ty: ignore[invalid-argument-type]
             del submitters[by]
 
 
@@ -114,7 +113,7 @@ def _renew(name: str, node: str, running: builtins.list[str], ttl: float) -> Non
     now = _now()
     for task in running:
         t = tasks.get(task)
-        if t is not None and protocols.may_renew(t["state"], t["node"], node, t["until"], now):
+        if t is not None and protocols.may_renew(t["state"], t["node"], node, t["until"], now):  # ty: ignore[invalid-argument-type]
             tasks[task] = {**t, "until": now + ttl}
     _lapse(name)
 
@@ -123,7 +122,7 @@ def _finish(name: str, node: str, task: str, result: builtins.list[Any]) -> None
     """Record ``[True, value]`` or ``[False, error]``, unless the task lapsed and failed meanwhile."""
     tasks = _tasks(name)
     t = tasks.get(task)
-    if t is None or not protocols.may_finish(t["state"], t["node"], node):
+    if t is None or not protocols.may_finish(t["state"], t["node"], node):  # ty: ignore[invalid-argument-type]
         return
     ok, value = result
     tasks[task] = {**t, "state": "done", "result": value} if ok else {**t, "state": "failed", "error": value}
@@ -320,8 +319,8 @@ class Executor(concurrent.futures.Executor):
         now = time.time()
         submitters = Dict(node._self, f"clusterio.submitters:{self.name}").copy()
         return any(
-            protocols.task_lapses(t["state"], t.get("until", 0), now)
-            or protocols.task_abandoned(t["state"], submitters.get(t.get("by"), 0), now)
+            protocols.after_lapse(t["state"], t.get("until", 0), submitters.get(t.get("by"), 0), now)  # ty: ignore[invalid-argument-type]
+            != t["state"]
             for t in tasks.values()
         )
 
