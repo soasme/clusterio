@@ -43,6 +43,18 @@ task fails with `concurrent.futures.BrokenExecutor`. It is not run again,
 since its node may have done part of its work: submit it again if it is
 safe to.
 
-A task's record stays in the data until its submitter has the result. A
-submitter that dies first leaves the records of its tasks behind, in
-`clusterio.tasks:NAME`.
+A task's record stays in the data until its submitter has the result.
+While it waits on futures, a submitter renews a lease of its own; if its
+node dies, or is cut off for longer than the lease, the tasks it submitted
+that have not started are dropped, and the records of the rest go once they
+finish. A future whose task was dropped fails with `BrokenExecutor`; one
+whose node closed is cancelled.
+
+So a task submitted by a node that died may never run. An app that must see
+every task done keeps what it needs to submit it again, and does so for
+tasks that fail with `BrokenExecutor`, and for those it finds left undone,
+as [the report service](examples.md) does. A task that may run twice must
+do its work once: in a transaction that checks it was not done.
+
+Workers wait for tasks by reading the data their node holds, so an idle
+executor writes nothing.

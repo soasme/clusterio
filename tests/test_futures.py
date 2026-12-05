@@ -138,3 +138,37 @@ def test_a_task_whose_node_dies_fails_and_runs_nowhere_else(tmp_path: Path) -> N
 
 def test_the_module_function_names_the_default_executor() -> None:
     assert clusterio.executor.__doc__ and "max_workers" in clusterio.executor.__doc__
+
+
+def test_an_idle_executor_writes_nothing(one: Cluster) -> None:
+    with Executor(one._self, "quiet", max_workers=4, ttl=0.3) as pool:
+        assert pool.submit(add, 1).result(timeout=10) == 1
+        time.sleep(0.5)  # its future settled, its record forgotten
+        before = one.status()["commit_index"]
+        time.sleep(1.0)  # over three rounds of every thread
+        assert one.status()["commit_index"] == before
+
+
+def test_the_tasks_of_a_submitter_that_died_are_dropped_and_never_run(tmp_path: Path) -> None:
+    RELEASE.clear()
+    nodes = Nodes(tmp_path)
+    try:
+        nodes.leader()
+        worker = Executor(nodes.nodes["b"]._self, "orphans", max_workers=1, ttl=1.0)
+        submitter = Executor(nodes.nodes["a"]._self, "orphans", max_workers=0, ttl=1.0)
+        submitter.submit(block)
+        eventually(
+            lambda: any(t["state"] == "running" for t in nodes.nodes["b"].dict("clusterio.tasks:orphans").values())
+        )
+        RAN.clear()
+        submitter.submit(add, 1)  # waits behind block: the only worker is busy
+        nodes.stop("a")  # the submitter dies, and stops renewing its lease
+        tasks = nodes.nodes["b"].dict("clusterio.tasks:orphans")
+        eventually(lambda: len(tasks) == 1, timeout=10)  # the pending task is dropped; the running one stays
+        RELEASE.set()
+        eventually(lambda: len(tasks) == 0, timeout=10)  # and goes once it finishes
+        assert not RAN
+        worker.shutdown()
+    finally:
+        RELEASE.set()
+        nodes.close()

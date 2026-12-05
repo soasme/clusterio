@@ -18,7 +18,7 @@ from typing import Any, ParamSpec, TypeVar
 
 from . import _temporal_typing
 
-_temporal_typing.load_raft()
+_temporal_typing.load_specs()
 from . import schedule, shelve  # noqa: E402
 from .caching import cache, lru_cache  # noqa: E402
 from .cluster import Cluster, Unavailable, default, now  # noqa: E402

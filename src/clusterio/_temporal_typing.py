@@ -1,13 +1,13 @@
-"""What ``clusterio.raft`` takes from temporal-typing, for when it is not installed.
+"""What ``clusterio.raft`` and ``clusterio.protocols`` take from temporal-typing, for when it is not installed.
 
 The clauses on ``raft.Node`` and ``RaftSpec`` are for checkers, Tanny and the
 tests, and the code that runs never reads them; temporal-typing itself leaves
 a class as it is. Without it, the same names make the same objects, which
 nothing reads. ``pip install clusterio[spec]`` to check them.
 
-``raft.py`` imports ``temporal_typing`` by its name, as Tanny reads it; so
-without the package, this module stands in under that name while ``raft``
-is imported, and only then.
+``raft.py`` and ``protocols.py`` import ``temporal_typing`` by its name, as
+Tanny reads it; so without the package, this module stands in under that
+name while they are imported, and only then.
 """
 
 from __future__ import annotations
@@ -75,13 +75,13 @@ def implies(antecedent: bool, consequent: bool) -> bool:
     raise RuntimeError("implies() is read by a checker, not called")
 
 
-def load_raft() -> None:
-    """Import ``clusterio.raft``, with this module as ``temporal_typing`` if that is not installed."""
+def load_specs() -> None:
+    """Import ``clusterio.raft`` and ``clusterio.protocols``, with this module as ``temporal_typing`` if need be."""
     try:
         import temporal_typing  # noqa: F401
     except ImportError:
         sys.modules["temporal_typing"] = sys.modules[__name__]
         try:
-            from . import raft  # noqa: F401
+            from . import protocols, raft  # noqa: F401
         finally:
             del sys.modules["temporal_typing"]
