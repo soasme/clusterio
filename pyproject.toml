@@ -43,6 +43,7 @@ dev = [
     "clusterio[spec]",
     "pytest>=9.2.0",
     "pytest-timeout>=2.4.0",
+    "pyyaml>=6.0.4",
     "ruff>=0.17.6",
     "tanny>=0.3.0",
     "ty>=1.0.0",

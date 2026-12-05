@@ -5,7 +5,6 @@ What is planned next, in no fixed order. What ships moves to
 
 ## Deployment
 
-* **A Helm chart.** Run a cluster on Kubernetes from one chart: a
-  StatefulSet with a node per pod, a persistent volume per node for
-  `CLUSTERIO_DATA`, and a headless Service whose stable names make
-  `CLUSTERIO_PEERS`. Scaling adds or removes members, one at a time.
+* **Scaling with the Helm chart.** The chart runs a cluster of a fixed
+  size. Scaling the StatefulSet should add or remove members, one at a
+  time: a pod past the first members joins, and is added once it is up.

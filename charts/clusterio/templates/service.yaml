@@ -1,0 +1,15 @@
+# Headless: each pod gets a stable name, <pod>.<service>, which CLUSTERIO_PEERS gives.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "clusterio.fullname" . }}
+  labels:
+    {{- include "clusterio.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true  # nodes find each other before any is ready
+  selector:
+    {{- include "clusterio.labels" . | nindent 4 }}
+  ports:
+    - name: raft
+      port: {{ .Values.port }}

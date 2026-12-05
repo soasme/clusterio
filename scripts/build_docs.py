@@ -68,6 +68,13 @@ PAGES = [
     ),
     (
         "Guide",
+        "kubernetes",
+        "kubernetes.md",
+        "Kubernetes",
+        "A Helm chart: a node per pod, stable names for CLUSTERIO_PEERS, a volume per node.",
+    ),
+    (
+        "Guide",
         "embedding",
         "embedding.md",
         "Embedding",

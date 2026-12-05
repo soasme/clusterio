@@ -1,0 +1,25 @@
+# The image of your app: Python, clusterio installed, and your code.
+image:
+  repository: ""
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# What each node runs: clusterio run APP.
+app: app:main
+
+# The cluster's first members, one per pod. They name the cluster: keep this
+# number for the cluster's life, as every node needs the same CLUSTERIO_PEERS.
+members: 3
+
+port: 7000
+clusterDomain: cluster.local
+
+storage:
+  size: 1Gi
+  storageClass: ""
+
+resources: {}
+extraEnv: []
+nodeSelector: {}
+tolerations: []
+affinity: {}
