@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from mutants import shard
+from mutants import exit_on_signals, shard
 
 SRC = Path(__file__).parent.parent / "src" / "clusterio"
 
@@ -460,6 +460,7 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
 
 
 def main() -> int:
+    exit_on_signals()
     names = sys.argv[1:] or shard(list(MUTANTS))
     originals = {f: (SRC / f).read_text() for f in {MUTANTS[n][0] for n in names}}
     missed = []

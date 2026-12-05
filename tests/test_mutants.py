@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
 import api_mutants
 import mutants
 import pytest
@@ -32,3 +37,21 @@ def test_the_shards_of_a_run_plant_each_mutant_once(monkeypatch: pytest.MonkeyPa
     assert sorted(shards) == sorted(names)
     monkeypatch.delenv("SHARD")
     assert mutants.shard(names) == names
+
+
+KILLED = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import mutants
+mutants.SPEC = Path(sys.argv[2])
+mutants.MUTANTS = {"planted": ("good", "bad")}
+mutants.main(["sh", "-c", "kill -TERM $PPID; sleep 5"])
+"""
+
+
+def test_a_run_killed_takes_its_planted_code_out(tmp_path: Path) -> None:
+    spec = tmp_path / "raft.py"
+    spec.write_text("good\n")
+    done = subprocess.run([sys.executable, "-c", KILLED, str(Path(__file__).parent), str(spec)], timeout=30)
+    assert done.returncode == 128 + signal.SIGTERM and spec.read_text() == "good\n"

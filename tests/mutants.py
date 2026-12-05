@@ -9,6 +9,7 @@ tests miss is a hole in them.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -146,7 +147,18 @@ def shard(names: list[str]) -> list[str]:
     return names[k - 1 :: n]
 
 
+def exit_on_signals() -> None:
+    """Make a kill or a closed terminal exit as Ctrl-C does, through ``finally``: the planted code is taken out."""
+
+    def leave(signum: int, _: object) -> None:
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, leave)
+
+
 def main(command: list[str]) -> int:
+    exit_on_signals()
     original = SPEC.read_text()
     missed = []
     try:
