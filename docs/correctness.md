@@ -132,6 +132,28 @@ node, which the simulation below checks on every step.
 | `three_servers` | 3 servers, terms ≤ 2, logs ≤ 1 entry, ≤ 8 messages | 772,417 | `make spec-deep`, before a release |
 | `two_servers_ten_messages` | 2 servers, terms ≤ 3, logs ≤ 2 entries, ≤ 10 messages | 15,420,471 | `make spec-deep` |
 
+### The protocols above Raft
+
+Locks, semaphores, conditions and executors are records in the replicated
+data, changed by transactions that every node applies alike, at the time
+each entry carries. Their leases are what make them fail-safe: a holder,
+waiter or worker that dies, pauses or is cut off stops renewing, and loses
+what it held. `clusterio.protocols` states each protocol as a specification
+for Tanny, `LeaseSpec`, `ConditionSpec` and `TaskSpec`, and makes its
+decisions with the same functions the transactions do. A party's pause, or
+death, is its steps not coming; time is a count that only steps forward, as
+an entry's time does.
+
+| Model | Checks | States |
+| --- | --- | --- |
+| `lock`, `semaphore` | never more holders than permits; every grant a fresh, higher fencing token | 9,246; 21,773 |
+| `condition` | a waiter is waiting or woken; a wake goes to a live waiter; no wake is lost while a waiter waits | 178,655 |
+| `tasks` | a task runs at most once, on one worker, whatever dies or lapses; a cancelled task never ran; an outcome is its runner's, and stays | 704,896 |
+
+The condition model found a lost wakeup: a waiter woken, then paused past
+its lease, lost its wake, and a live waiter slept on. A wake now passes to
+the waiter that waited longest. Each model takes seconds, and runs on CI.
+
 ## 3. Running nodes are checked against the same clauses
 
 [`tests/test_raft.py`](../tests/test_raft.py) runs real nodes, with real
@@ -240,8 +262,8 @@ make mutants    # each planted bug must be caught
 make spec-deep  # larger models: before a release
 ```
 
-CI runs the lint, the types, the tests and the models of a cluster on every
-pull request and push to main. The node's models and the mutants take
+CI runs the lint, the types, the tests, the models of a cluster and those
+of the protocols on every pull request and push to main. The node's models and the mutants take
 hours, more than a CI job may, and run on a larger machine when a change
 needs them; `SHARD=k/n` runs every `n`th mutant from the `k`th, to split
 them across processes.
@@ -256,6 +278,8 @@ them across processes.
   nodes, but the model checker does not yet run the node's bodies across a
   cluster.
 - The state machine above the log is tested, not model-checked:
-  transactions, and the coordination types and their leases.
+  transactions, queues, barriers and the other types without leases. The
+  protocols with leases are modelled as records, not as the transactions'
+  code: the decisions are shared, the bodies are not.
 - Larger models, and checking recorded traces of the node against the
   specification.

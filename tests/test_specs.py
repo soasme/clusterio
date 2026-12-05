@@ -1,4 +1,4 @@
-"""CI checks each model of a cluster in a job of its own: none may be left out of its list.
+"""CI checks each model of a cluster, and of the protocols, in a job of its own: none may be left out of its list.
 
 The node's models take longer than a CI job may run, and run on the devbox instead.
 """
@@ -24,8 +24,8 @@ def models_of_make_spec() -> set[str]:
 
 def test_ci_checks_every_model_of_a_cluster_in_make_spec() -> None:
     every = models_of_make_spec()
-    models = {m for m in every if m.startswith("tests/specs/raft_models.py::")}
-    assert len(models) >= 4 and len(every - models) >= 7  # the rest: the node's models
+    models = {m for m in every if m.startswith(("tests/specs/raft_models.py::", "tests/specs/protocol_models.py::"))}
+    assert len(models) >= 8 and len(every - models) >= 7  # the rest: the node's models
     for workflow in ("test.yml", "release.yml"):
         text = (ROOT / ".github" / "workflows" / workflow).read_text()
         listed = set(re.findall(r"^\s+- (tests/specs/\S+::\w+)$", text, re.M))

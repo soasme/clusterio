@@ -10,9 +10,10 @@ lint:
 types:
 	uv run ty check src
 
-# Model-check with Tanny: the node that runs, against the clauses on it, and a cluster, against Raft's five safety properties.
+# Model-check with Tanny: the node that runs, against the clauses on it; a cluster, against Raft's five safety properties;
+# and the protocols above Raft, leases, conditions and tasks, against theirs.
 spec:
-	uv run tanny check --workers 4 --root src tests/specs/node_models.py tests/specs/raft_models.py
+	uv run tanny check --workers 4 --root src tests/specs/node_models.py tests/specs/raft_models.py tests/specs/protocol_models.py
 
 test:
 	uv run pytest -q

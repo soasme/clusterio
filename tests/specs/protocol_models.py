@@ -1,0 +1,47 @@
+"""Models of the protocols of clusterio.protocols, for Tanny: ``make spec``.
+
+Each is small enough for CI: seconds, not minutes.
+"""
+
+from temporal_typing import Model
+
+from clusterio.protocols import ConditionSpec, LeaseSpec, TaskSpec
+
+# An executor: two workers, two tasks, leases of two ticks, over five ticks. Workers die, come back and pause (a
+# worker whose steps do not come); the submitter dies; leases lapse while their holder still runs.
+tasks = Model(
+    TaskSpec,
+    constants={"workers": 2, "tasks": 2, "ttl": 2},
+    domains={int: range(0, 4)},
+    state_constraint=lambda s: s.now <= 5,
+    check_deadlock=False,
+)
+
+# A lock of three clients, leases of two ticks, over five: clients pause past their lease, and believe they hold
+# it after another has taken it.
+lock = Model(
+    LeaseSpec,
+    constants={"clients": 3, "value": 1, "ttl": 2},
+    domains={int: range(0, 4)},
+    state_constraint=lambda s: s.now <= 5 and s.fence <= 4,
+    check_deadlock=False,
+)
+
+# A semaphore of two permits among three clients.
+semaphore = Model(
+    LeaseSpec,
+    constants={"clients": 3, "value": 2, "ttl": 2},
+    domains={int: range(0, 4)},
+    state_constraint=lambda s: s.now <= 4 and s.fence <= 4,
+    check_deadlock=False,
+)
+
+# A condition of three waiters, leases of two ticks, over four: waiters pause past their lease, before and after
+# they are woken.
+condition = Model(
+    ConditionSpec,
+    constants={"waiters": 3, "ttl": 2},
+    domains={int: range(-1, 4)},
+    state_constraint=lambda s: s.now <= 4 and s.next_order <= 6,
+    check_deadlock=False,
+)

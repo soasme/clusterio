@@ -49,7 +49,7 @@ jobs:
           name: dist
           path: dist/
 
-  # Each model of a cluster, a job of its own, for minutes. The node's models take hours: run them on the devbox.
+  # Each model of a cluster, and of the protocols above Raft, a job of its own, for minutes. The node's models take hours: run them on the devbox.
   spec:
     strategy:
       fail-fast: false
@@ -59,6 +59,10 @@ jobs:
           - tests/specs/raft_models.py::growing
           - tests/specs/raft_models.py::shrinking
           - tests/specs/raft_models.py::removing_the_leader
+          - tests/specs/protocol_models.py::tasks
+          - tests/specs/protocol_models.py::lock
+          - tests/specs/protocol_models.py::semaphore
+          - tests/specs/protocol_models.py::condition
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
