@@ -6,7 +6,7 @@
 
 ``clusterio_cluster``
     A ``clusterio.testing.TestCluster`` of three nodes with a leader elected;
-    the module functions use the leader. Size it with
+    the module functions use the leader, and the next after it stops. Size it with
     ``@pytest.mark.clusterio(size=5)``.
 """
 
@@ -38,8 +38,11 @@ def clusterio_node(tmp_path: Path) -> Iterator[Cluster]:
 
 @pytest.fixture
 def clusterio_cluster(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[TestCluster]:
-    """A TestCluster of three nodes, or ``@pytest.mark.clusterio(size=N)``; the module functions use its leader."""
+    """A TestCluster of three nodes, or ``@pytest.mark.clusterio(size=N)``; the module functions use its leader.
+
+    After the leader is stopped or crashed, they use the next.
+    """
     marker = request.node.get_closest_marker("clusterio")
     size = marker.kwargs.get("size", 3) if marker else 3
-    with TestCluster(size, data=tmp_path / "clusterio") as cluster, use(cluster.leader()):
+    with TestCluster(size, data=tmp_path / "clusterio") as cluster, use(cluster):
         yield cluster

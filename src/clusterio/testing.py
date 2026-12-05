@@ -54,19 +54,21 @@ def eventually(check: Callable[[], object], timeout: float = 10.0, interval: flo
 
 
 @contextlib.contextmanager
-def use(node: Cluster) -> Generator[Cluster]:
-    """Make ``node`` the one ``clusterio.dict``, ``clusterio.lock`` and the other module functions use, for a while.
+def use(target: Cluster | TestCluster) -> Generator[Cluster]:
+    """Make ``clusterio.dict``, ``clusterio.lock`` and the other module functions use ``target``, for a while.
 
-    The node an app reaches through the module functions is made from the
-    environment otherwise; in a test, it is this one until the block ends.
+    A node, or a ``TestCluster``: then its leader, and after the leader is
+    stopped or crashed, the next. The node an app reaches through the module
+    functions is made from the environment otherwise.
     """
+    follow = target._current if isinstance(target, TestCluster) else lambda: target
     with cluster_module._default_lock:
-        previous, cluster_module._default = cluster_module._default, node
+        previous, cluster_module._using = cluster_module._using, follow
     try:
-        yield node
+        yield follow()
     finally:
         with cluster_module._default_lock:
-            cluster_module._default = previous
+            cluster_module._using = previous
 
 
 def _names(size: int) -> list[str]:
@@ -96,6 +98,7 @@ class TestCluster:
         self.nodes: dict[str, Cluster] = {}
         self._cut: set[tuple[str, str]] = set()
         self._guard = threading.Lock()
+        self._used: Cluster | None = None
         try:
             for name in names:
                 self.start(name)
@@ -135,6 +138,13 @@ class TestCluster:
 
         eventually(elected, timeout)
         return found[0]
+
+    def _current(self) -> Cluster:
+        """The leader the module functions use: the last found, while it runs; else the leader now."""
+        current = self._used
+        if current is None or self.nodes.get(current.node) is not current:
+            current = self._used = self.leader()
+        return current
 
     def followers(self) -> list[Cluster]:
         leader = self.leader()

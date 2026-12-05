@@ -695,11 +695,15 @@ class Cluster:
 
 _default: Cluster | None = None
 _default_lock = threading.Lock()
+_using: Callable[[], Cluster] | None = None  # in a test, what picks the node: clusterio.testing.use
 
 
 def default() -> Cluster:
     """The cluster the module functions use, made from the environment on first use."""
     global _default
+    using = _using
+    if using is not None:
+        return using()
     with _default_lock:
         if _default is None:
             _default = Cluster()

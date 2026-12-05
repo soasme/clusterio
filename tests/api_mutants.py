@@ -444,7 +444,7 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "use leaves the module functions on the test's node": (
         "testing.py",
-        "            cluster_module._default = previous\n",
+        "            cluster_module._using = previous\n",
         "            pass\n",
         TESTING,
     ),

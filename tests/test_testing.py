@@ -54,11 +54,11 @@ def test_a_partition_leaves_the_leader_with_the_majority() -> None:
 
 
 def test_use_points_the_module_functions_at_a_node_and_puts_back_what_was_there() -> None:
-    before = cluster_module._default
+    before = cluster_module._using
     with TestCluster(1) as cluster, use(cluster["a"]) as node:
         clusterio.dict("d")["k"] = 1
         assert node.dict("d")["k"] == 1 and clusterio.status()["node"] == "a"
-    assert cluster_module._default is before
+    assert cluster_module._using is before
 
 
 APP = """
@@ -83,10 +83,16 @@ def test_on_five_nodes(clusterio_cluster):
     assert len(clusterio_cluster) == 5
     clusterio_cluster.sync()
     assert all(node.counter("orders")["tea"] == 1 for node in clusterio_cluster)
+
+def test_the_module_functions_follow_the_leader(clusterio_cluster):
+    place("tea")
+    clusterio_cluster.crash(clusterio_cluster.leader().node)
+    place("tea")  # through the next leader
+    assert clusterio.counter("orders")["tea"] == 2
 """
 
 
 def test_an_apps_tests_get_the_fixtures_by_installing_clusterio(pytester: pytest.Pytester) -> None:
     pytester.makepyfile(app=APP, test_app=TESTS)
     result = pytester.runpytest_subprocess("-p", "no:cacheprovider")
-    result.assert_outcomes(passed=2)
+    result.assert_outcomes(passed=3)

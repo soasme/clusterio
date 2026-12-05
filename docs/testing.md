@@ -28,9 +28,8 @@ def test_place(clusterio_node):
 ```
 
 `clusterio_cluster` is a `TestCluster` of three nodes with a leader
-elected, which the module functions use. They keep using that node: after
-stopping it, point them at another with `use(clusterio_cluster.leader())`.
-`@pytest.mark.clusterio(size=5)` sizes it:
+elected, which the module functions use; after the leader is stopped or
+crashed, they use the next. `@pytest.mark.clusterio(size=5)` sizes it:
 
 ```py
 import pytest
@@ -80,9 +79,14 @@ after `timeout` seconds: a short `timeout` keeps such tests quick.
 ## Helpers
 
 `use(node)` makes `node` the one the module functions use, for a `with`
-block, and puts back the one there was. `eventually(check, timeout=10.0)`
+block, and puts back the one there was; `use(cluster)`, a `TestCluster`,
+makes them use its leader, and the next once it stops. `eventually(check, timeout=10.0)`
 waits until `check()` is true, for what one node sees of another's writes.
 `free_ports(n)` gives ports of localhost free now.
 
 Jobs from [`clusterio.schedule`](scheduling.md) and tasks of an
-[executor](futures.md) run on these nodes as on any.
+[executor](futures.md) run on these nodes as on any. A future belongs to
+the node it was submitted through: when a test stops that node, its
+futures are cancelled, as they would be with the app that ran there.
+
+[The report service](examples.md) is an app with tests of this kind.
