@@ -133,6 +133,9 @@ Some statements are about one node's connection or file. They raise
   `foreign_key_list`, `foreign_key_check`) and `user_version`, which a
   migration may read and set.
 - Virtual tables but FTS3, FTS4, FTS5 and R*Tree, and `dbstat`.
+- A write that leaves a table at the largest rowid, 2⁶³ - 1, or
+  AUTOINCREMENT at the largest number: SQLite would then pick the next
+  rowid at random, each node its own, or fail as if the disk were full.
 - clusterio's own tables, which share the file: `meta`, `log`,
   `requests`, `dicts`, `lists` and `files`, and any name that starts with
   `clusterio`. `sqlite_master` lists them; name yours otherwise.
@@ -152,5 +155,3 @@ connection's settings are not there.
 - **A statement does not wait.** It runs while the log waits for it, as a
   transaction does: keep each short, and split a large migration into
   calls of a few thousand rows.
-- **Rowids stay below 2⁶³ - 1.** SQLite picks the next rowid at random once
-  a table holds the largest one, and each node would pick its own.

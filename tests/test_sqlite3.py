@@ -289,6 +289,37 @@ def test_localtime_is_refused_where_a_statement_writes(db: sqlite3.Connection) -
     assert db.execute("SELECT x FROM t").fetchall() == [("2020-01-02 00:00:00",)]
 
 
+@pytest.mark.parametrize(
+    "write",
+    [
+        "INSERT INTO plain (rowid, x) VALUES (9223372036854775807, 1)",
+        "UPDATE plain SET rowid = 9223372036854775807",
+        "INSERT INTO counted (id) VALUES (9223372036854775807)",
+        "UPDATE sqlite_sequence SET seq = 9223372036854775807",
+        "INSERT INTO docs (rowid, body) VALUES (9223372036854775807, 'x')",
+        "INSERT INTO shadowed (rowid, _rowid_, x) VALUES ('a', 'b', 1); UPDATE shadowed SET oid = 9223372036854775807",
+        "INSERT INTO audited VALUES (1)",  # its trigger writes the largest rowid
+    ],
+)
+def test_no_write_leaves_the_largest_rowid_which_sqlite_follows_at_random(db: sqlite3.Connection, write: str) -> None:
+    db.executescript(
+        "CREATE TABLE plain (x);"
+        "CREATE TABLE counted (id INTEGER PRIMARY KEY AUTOINCREMENT, x);"
+        "INSERT INTO plain VALUES (0); INSERT INTO counted (x) VALUES (0);"
+        "CREATE VIRTUAL TABLE docs USING fts5(body);"
+        "CREATE TABLE shadowed (rowid, _rowid_, x);"
+        "CREATE TABLE audited (x);"
+        "CREATE TRIGGER audit AFTER INSERT ON audited BEGIN INSERT INTO plain (rowid) VALUES (9223372036854775807); END;"
+        "CREATE TABLE keyed (k INTEGER PRIMARY KEY, v) WITHOUT ROWID;"
+    )
+    before = database(db._cluster())
+    with pytest.raises(sqlite3.NotSupportedError, match="largest rowid"):
+        db.executescript(write)
+    assert database(db._cluster()) == before
+    db.execute("INSERT INTO plain (rowid) VALUES (9223372036854775806)")  # one below is fine
+    db.execute("INSERT INTO keyed VALUES (9223372036854775807, 1)")  # a key, not a rowid SQLite picks
+
+
 def stamped() -> list[Any]:
     """A transaction: the entry's time, as clusterio.now() and as SQL's 'now'."""
     db = sqlite3.connect()

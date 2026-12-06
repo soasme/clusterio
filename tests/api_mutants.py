@@ -607,6 +607,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "",
         SQLITE,
     ),
+    "a write may leave the largest rowid": (
+        "sql.py",
+        "                _check_rowids(conn, policy.written)\n",
+        "",
+        SQLITE,
+    ),
     "a call that raises keeps its statements before": (
         "sql.py",
         '        conn.execute("ROLLBACK TO clusterio_sql")\n',

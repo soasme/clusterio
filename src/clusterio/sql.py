@@ -102,6 +102,7 @@ class Policy:
         self.reserved = reserved
         self.read = read
         self.refused: str | None = None
+        self.written: set[str] = set()  # the tables a write inserts into or updates, its triggers' included
 
     def __call__(self, action: int, a: str | None, b: str | None, db: str | None, _: str | None) -> int:
         why = self._why(action, a, b, db)
@@ -112,6 +113,8 @@ class Policy:
         return sqlite3.SQLITE_DENY
 
     def _why(self, action: int, a: str | None, b: str | None, db: str | None) -> str | None:
+        if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE) and a is not None:
+            self.written.add(a)
         if action in REFUSED_ACTIONS:
             return REFUSED_ACTIONS[action]
         if action not in WRITES and action not in READS:
@@ -472,6 +475,43 @@ def is_fault(e: BaseException) -> bool:
     return type(e) in (sqlite3.DatabaseError, sqlite3.InternalError) or str(e).startswith(FAULT_MESSAGES)
 
 
+LARGEST = 2**63 - 1
+
+
+def _check_rowids(conn: sqlite3.Connection, tables: set[str]) -> None:
+    """Refuse a write that leaves a table at the largest rowid, or AUTOINCREMENT at the largest number.
+
+    At the largest rowid, SQLite picks the next row's at random, and each node would pick its own; past the
+    largest AUTOINCREMENT number, it says the disk is full, which would stop every node.
+    """
+    for table in sorted(tables):
+        if table.lower() == "sqlite_sequence":
+            query = "SELECT max(seq) FROM sqlite_sequence"
+        else:
+            try:
+                columns = {row[1].lower() for row in conn.execute("SELECT * FROM pragma_table_xinfo(?)", (table,))}
+            except sqlite3.Error as e:
+                if is_fault(e):
+                    raise
+                continue
+            alias = next((a for a in ("rowid", "_rowid_", "oid") if a not in columns), None)
+            if alias is None:
+                continue
+            quoted = table.replace('"', '""')
+            query = f'SELECT max({alias}) FROM "{quoted}"'  # noqa: S608
+        try:
+            (largest,) = conn.execute(query).fetchone()
+        except sqlite3.Error as e:  # a view, or a table WITHOUT ROWID: no rowid to pick
+            if is_fault(e):
+                raise
+            continue
+        if largest == LARGEST:
+            raise sqlite3.NotSupportedError(
+                f"{table} would hold {LARGEST}, the largest rowid or AUTOINCREMENT number: SQLite then picks rowids"
+                " at random, or fails as if the disk were full, on each node apart"
+            )
+
+
 def run(conn: sqlite3.Connection, reserved: frozenset[str], statements: list[tuple[str, Params]]) -> Result:
     """Run ``statements`` on the node's connection, while an entry is applied: all of them, or, if one raises, none.
 
@@ -492,6 +532,7 @@ def run(conn: sqlite3.Connection, reserved: frozenset[str], statements: list[tup
                 check_style(sql, parameters)
                 cursor = conn.execute(sql, parameters)
                 rows = cursor.fetchall()  # every row now: no statement stays open on the connection
+                _check_rowids(conn, policy.written)
             except Exception as e:
                 if policy.refused is not None:  # what SQLite says of it, "not authorized", says less
                     raise _outcome(sqlite3.NotSupportedError(policy.refused)) from None
