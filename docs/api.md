@@ -227,8 +227,7 @@ not count),
 `snapshot_index` (the last entry compacted away), `heard` (on a leader, the seconds
 since each peer last answered), `halted` (True once the node has stopped
 applying the log, as when it lacks a transaction's code; it still stores
-and votes), `failed` (True once it has stopped altogether), `removed` (True
-once a member told it that it was removed from the members) and `closed`. For health checks:
+and votes), `failed` (True once it has stopped altogether) and `closed`. For health checks:
 
 ```python
 import clusterio

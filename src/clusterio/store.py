@@ -402,7 +402,6 @@ class Store:
         op, *args = entry["op"]
         self.conn.execute("SAVEPOINT op")
         token = _applying.set((self.conn, clock))
-        _index.set(index)
         try:
             try:
                 _check_args(op, args)
@@ -453,9 +452,6 @@ def parse_entry(text: str) -> dict[str, Any] | None:
 _applying: contextvars.ContextVar[tuple[sqlite3.Connection, float] | None] = contextvars.ContextVar(
     "clusterio_applying", default=None
 )
-
-
-_index: contextvars.ContextVar[int] = contextvars.ContextVar("clusterio_index", default=0)  # the entry applied
 
 
 def applying() -> tuple[sqlite3.Connection, float] | None:
@@ -746,19 +742,7 @@ def members(conn: sqlite3.Connection, config: dict[str, Any]) -> None:
     """Keep the configuration applied, for snapshots: it took effect when its entry was appended."""
     if _config(config) is None:
         raise ValueError("a configuration names each member's address")
-    row = conn.execute("SELECT value FROM meta WHERE key = 'config'").fetchone()
-    row_removed = conn.execute("SELECT value FROM meta WHERE key = 'removed'").fetchone()
-    before = json.loads(row[0]) if row else {}
-    removed = {n: i for n, i in (json.loads(row_removed[0]) if row_removed else {}).items() if n not in config}
-    removed.update({n: _index.get() for n in before if n not in config})
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('config', ?)", (dumps(config),))
-    conn.execute("INSERT OR REPLACE INTO meta VALUES ('removed', ?)", (dumps(removed),))
-
-
-def removed(conn: sqlite3.Connection) -> dict[str, int]:
-    """The members removed, each with the index of the entry that removed it: once applied, committed."""
-    row = conn.execute("SELECT value FROM meta WHERE key = 'removed'").fetchone()
-    return json.loads(row[0]) if row else {}
 
 
 def call(conn: sqlite3.Connection, name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
