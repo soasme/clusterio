@@ -134,16 +134,16 @@ node, which the simulation below checks on every step.
 
 ### The protocols above Raft
 
-Locks, semaphores, conditions, executors and scheduled jobs are records in
-the replicated data, changed by transactions that every node applies
-alike, at the time each entry carries. Their leases are what make them
-fail-safe: a holder, waiter or worker that dies, pauses or is cut off stops
-renewing, and loses what it held. Under them all, a write sent again is
-applied once, and a snapshot goes to a follower whole. `clusterio.protocols`
-states each protocol as a specification for Tanny, `WriteSpec`,
-`SnapshotSpec`, `LeaseSpec`, `ConditionSpec`, `TaskSpec` and
-`ScheduleSpec`, and makes its decisions with the same functions the code
-does. A party's pause, or death, is its steps not
+Locks, semaphores, conditions, barriers, executors and scheduled jobs are
+records in the replicated data, changed by transactions that every node
+applies alike, at the time each entry carries. Their leases are what make
+them fail-safe: a holder, waiter or worker that dies, pauses or is cut off
+stops renewing, and loses what it held. Under them all, a write sent again
+is applied once, and a snapshot goes to a follower whole.
+`clusterio.protocols` states each protocol as a specification for Tanny,
+`WriteSpec`, `SnapshotSpec`, `LeaseSpec`, `ConditionSpec`, `BarrierSpec`,
+`TaskSpec` and `ScheduleSpec`, and makes its decisions with the same
+functions the code does. A party's pause, or death, is its steps not
 coming; time is a count that only steps forward, as an entry's time does.
 
 | Model | Checks | States |
@@ -152,6 +152,7 @@ coming; time is a count that only steps forward, as an entry's time does.
 | `snapshots` | whatever chunks and answers are lost, repeated or late, and whenever the leader starts another file, a follower holds one file's chunks, each in its place, and installs a whole file | 2,169 |
 | `lock`, `semaphore` | never more holders than permits; every grant a fresh, higher fencing token | 9,246; 21,773 |
 | `condition` | a waiter is waiting or woken; a wake goes to a live waiter; no wake is lost while a waiter waits | 178,655 |
+| `barrier` | a party goes on only from a generation every party arrived in, never from one broken or reset, however late it wakes; it is told the barrier broke on a release only if it woke past the resets the barrier keeps | 9,458 |
 | `tasks` | without retries, a task runs at most once, on one worker, whatever dies or lapses; a cancelled task never ran; an outcome is its latest run's, and stays | 284,496 |
 | `retried_tasks` | with a retry, a task runs at most twice, and fails only once it is spent; a stale run records nothing | 13,632 |
 | `jobs` | whatever each node last read, and wherever the leader gives the job, each run of a job is taken once, by the node the record names, never before its time | 8,676 |
@@ -162,9 +163,12 @@ for a leader out of reach, and delivered after 10,000 more entries, was
 applied twice. The snapshots model found two files spliced: a follower
 told chunks apart by index and size, and two snapshots of one index, made
 apart, differ in the log and the vote they copy; each file now has a name.
-The condition model found a lost wakeup: a waiter woken,
-then paused past its lease, lost its wake, and a live waiter slept on. A wake now passes to
-the waiter that waited longest. Each model takes seconds, and runs on CI.
+The barrier model found a party that woke past the 64 resets a barrier
+keeps going on from a generation that was reset; it now cannot tell, and
+is told the barrier broke. The condition model found a lost wakeup: a
+waiter woken, then paused past its lease, lost its wake, and a live waiter
+slept on. A wake now passes to the waiter that waited longest. Each model
+takes seconds, and runs on CI.
 
 ## 3. Running nodes are checked against the same clauses
 

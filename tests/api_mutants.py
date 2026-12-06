@@ -227,7 +227,7 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a reset does not break waiters": (
         "coordination.py",
-        'b["reset"] = [*b["reset"], b["generation"]][-_HISTORY:]',
+        'b["reset"] = list(protocols.remembered(tuple(b["reset"]), b["generation"], _HISTORY))',
         "pass",
         COORDINATION,
     ),
@@ -490,6 +490,24 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "    return node == mine and due == believed_due and (ends or following > believed_due)\n",
         "    return node == mine and due == believed_due\n",
         SCHEDULE,
+    ),
+    "a barrier party that cannot tell goes on": (
+        "protocols.py",
+        "    return (generation == g and broken) or g in reset or (len(reset) == history and reset[0] > g)\n",
+        "    return (generation == g and broken) or g in reset\n",
+        COORDINATION,
+    ),
+    "a barrier party goes on from a reset": (
+        "protocols.py",
+        "    return (generation == g and broken) or g in reset or (len(reset) == history and reset[0] > g)\n",
+        "    return (generation == g and broken) or (len(reset) == history and reset[0] > g)\n",
+        COORDINATION,
+    ),
+    "a barrier party goes on from a break": (
+        "protocols.py",
+        "    return (generation == g and broken) or g in reset or (len(reset) == history and reset[0] > g)\n",
+        "    return g in reset or (len(reset) == history and reset[0] > g)\n",
+        COORDINATION,
     ),
     "a task claimed stays pending": (
         "futures.py",

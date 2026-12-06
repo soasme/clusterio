@@ -17,10 +17,10 @@ from typing import Any
 
 import pytest
 from test_api import outcome
-from test_cluster import Nodes
+from test_cluster import Nodes, eventually
 
 import clusterio
-from clusterio import BrokenBarrierError, Cluster
+from clusterio import BrokenBarrierError, Cluster, coordination
 
 
 @pytest.fixture
@@ -406,6 +406,34 @@ def test_barrier_abort_and_reset_break_waiters(cluster: Cluster) -> None:
         for t in threads:
             t.join(10)
         assert errors == [BrokenBarrierError, BrokenBarrierError], how
+
+
+def test_a_party_that_wakes_past_the_resets_a_barrier_keeps_is_told_it_broke(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its generation was reset, and so was the next: the barrier keeps one, and cannot tell how the first ended."""
+    monkeypatch.setattr(coordination, "_HISTORY", 1)
+    b = cluster.barrier("late", 2)
+    woken = threading.Event()
+    monkeypatch.setattr(cluster, "wait_for", lambda *args, **kwargs: woken.wait(10))  # every party wakes late
+    errors: list[type] = []
+
+    def party() -> None:
+        try:
+            b.wait()
+        except BrokenBarrierError as e:
+            errors.append(type(e))
+
+    threads = []
+    for _ in range(2):  # a party arrives, and its generation is reset
+        threads.append(threading.Thread(target=party))
+        threads[-1].start()
+        eventually(lambda: b.n_waiting == 1)
+        b.reset()
+    woken.set()
+    for t in threads:
+        t.join(10)
+    assert errors == [BrokenBarrierError, BrokenBarrierError]
 
 
 def test_barrier_with_a_mismatched_parties_is_refused(cluster: Cluster) -> None:

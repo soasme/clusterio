@@ -560,7 +560,7 @@ class Event:
 # Barriers.
 
 BrokenBarrierError = threading.BrokenBarrierError
-_HISTORY = 64  # how many reset generations a barrier remembers, for waiters that wake late
+_HISTORY = 64  # how many reset generations a barrier remembers, for waiters that wake late: older ones cannot tell
 
 
 def _barrier(parties: int) -> builtins.dict[str, Any]:
@@ -597,7 +597,7 @@ def _reset(name: str, parties: int) -> None:
     barriers = _state("clusterio.barriers")
     b = barriers.get(name) or _barrier(parties)
     if b["arrived"] or b["broken"]:
-        b["reset"] = [*b["reset"], b["generation"]][-_HISTORY:]
+        b["reset"] = list(protocols.remembered(tuple(b["reset"]), b["generation"], _HISTORY))
         b["generation"] += 1
     b["arrived"] = 0
     b["broken"] = False
@@ -640,7 +640,7 @@ class Barrier:
             # Break it, unless the last party arrived meanwhile: then it released, and so do we.
             self._break(self.name, generation)
         b = self._now()
-        if (b["generation"] == generation and b["broken"]) or generation in b["reset"]:
+        if protocols.barrier_broke(b["generation"], b["broken"], tuple(b["reset"]), _HISTORY, generation):
             raise BrokenBarrierError
         return index
 

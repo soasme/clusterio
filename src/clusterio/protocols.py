@@ -940,3 +940,136 @@ class SnapshotSpec(Protocol):
         Requires(lambda s, f, r: (f, r) in s.acks and f == s.sending),
         Action(lambda s, f, r: prime(s.offset) == min(r, s.size)),
     ]: ...
+
+
+# Barriers: each party joins the current generation; the last to arrive releases it, and the next begins. A party
+# that gives up breaks it, and a reset ends it, as a release does, unreleased. A party wakes late, perhaps after its
+# generation ended, and decides by the record how it ended: the record keeps the generations ended by the last
+# ``history`` resets, and a party whose generation is older than all of those cannot tell, and does not go on.
+
+
+def barrier_broke(generation: int, broken: bool, reset: tuple[int, ...], history: int, g: int) -> bool:
+    """Whether generation ``g`` of a barrier now at ``generation`` ended without releasing its parties, or may have:
+    broken, reset, or reset so long ago that the resets the barrier keeps do not reach back to it."""
+    return (generation == g and broken) or g in reset or (len(reset) == history and reset[0] > g)
+
+
+def remembered(reset: tuple[int, ...], g: int, history: int) -> tuple[int, ...]:
+    """The resets a barrier keeps once generation ``g`` is reset too: the last ``history``."""
+    every = (*reset, g)
+    return tuple(every[k] for k in range(max(0, len(every) - history), len(every)))
+
+
+Arrival = tuple[int, ...]  # (party, generation)
+
+
+# Parties 1 .. ``parties``, each idle, ``at`` -1, or waiting in generation ``at``. The record: ``generation``,
+# ``arrived`` in it, ``broken``, and ``reset``. Ghosts: ``released``, the generations all parties arrived in, and
+# each arrival's outcome, ``passed`` or ``raised``.
+
+
+@spec(
+    init=Init(
+        lambda s: (
+            s.generation == 0
+            and s.arrived == 0
+            and s.broken == False  # noqa: E712
+            and s.reset == ()
+            and s.at == {p: -1 for p in ids(s.parties)}
+            and s.released == frozenset()
+            and s.passed == frozenset()
+            and s.raised == frozenset()
+        )
+    ),
+    # A party goes on only from a generation all parties arrived in: never from one broken or reset.
+    passes_only_a_release=Invariant(lambda s: all(a[1] in s.released for a in s.passed)),
+    # A party of a released generation is told it broke only if it woke past the resets the barrier keeps.
+    raises_on_a_release_only_when_it_cannot_tell=Invariant(
+        lambda s: all(implies(a[1] in s.released, len(s.reset) == s.history and s.reset[0] > a[1]) for a in s.raised)
+    ),
+)
+class BarrierSpec(Protocol):
+    parties: Constant[int]
+    history: Constant[int]
+    generation: State[int]
+    arrived: State[int]
+    broken: State[bool]
+    reset: State[tuple[int, ...]]
+    at: State[dict[int, int]]
+    released: Ghost[frozenset[int]]
+    passed: Ghost[frozenset[Arrival]]
+    raised: Ghost[frozenset[Arrival]]
+
+    def arrive(
+        self, p: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, p: p in ids(s.parties) and s.at[p] == -1 and not s.broken),
+        Action(
+            lambda s, p: (
+                (
+                    prime(s.generation) == s.generation + 1
+                    and prime(s.arrived) == 0
+                    and prime(s.released) == s.released | {s.generation}
+                    and prime(s.passed) == s.passed | {(p, s.generation)}
+                    and prime(s.at) == s.at
+                )
+                if s.arrived + 1 == s.parties
+                else (
+                    prime(s.generation) == s.generation
+                    and prime(s.arrived) == s.arrived + 1
+                    and prime(s.released) == s.released
+                    and prime(s.passed) == s.passed
+                    and prime(s.at) == {**s.at, p: s.generation}
+                )
+            )
+        ),
+    ]: ...
+
+    def give_up(
+        self, p: int
+    ) -> Annotated[
+        None,
+        # Its timeout: it breaks its generation, if that is still the barrier's.
+        Requires(lambda s, p: p in ids(s.parties) and s.at[p] != -1),
+        Action(lambda s, p: prime(s.broken) == (s.broken or s.generation == s.at[p])),
+    ]: ...
+
+    def wake(
+        self, p: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, p: p in ids(s.parties) and s.at[p] != -1 and (s.generation != s.at[p] or s.broken)),
+        Action(
+            lambda s, p: (
+                prime(s.at) == {**s.at, p: -1}
+                and (
+                    (prime(s.raised) == s.raised | {(p, s.at[p])} and prime(s.passed) == s.passed)
+                    if barrier_broke(s.generation, s.broken, s.reset, s.history, s.at[p])
+                    else (prime(s.passed) == s.passed | {(p, s.at[p])} and prime(s.raised) == s.raised)
+                )
+            )
+        ),
+    ]: ...
+
+    def abort(self) -> Annotated[None, Action(lambda s: prime(s.broken) == True)]: ...  # noqa: E712
+
+    def reset_barrier(
+        self,
+    ) -> Annotated[
+        None,
+        Action(
+            lambda s: (
+                (
+                    (
+                        prime(s.reset) == remembered(s.reset, s.generation, s.history)
+                        and prime(s.generation) == s.generation + 1
+                    )
+                    if s.arrived > 0 or s.broken
+                    else (prime(s.reset) == s.reset and prime(s.generation) == s.generation)
+                )
+                and prime(s.arrived) == 0
+                and prime(s.broken) == False  # noqa: E712
+            )
+        ),
+    ]: ...

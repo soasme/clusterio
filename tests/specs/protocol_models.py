@@ -5,7 +5,7 @@ Each is small enough for CI: seconds, not minutes.
 
 from temporal_typing import Model
 
-from clusterio.protocols import ConditionSpec, LeaseSpec, ScheduleSpec, SnapshotSpec, TaskSpec, WriteSpec
+from clusterio.protocols import BarrierSpec, ConditionSpec, LeaseSpec, ScheduleSpec, SnapshotSpec, TaskSpec, WriteSpec
 
 # An executor: two workers, two tasks, leases of two ticks, over five ticks. Workers die, come back and pause (a
 # worker whose steps do not come); the submitter dies; leases lapse while their holder still runs.
@@ -76,5 +76,14 @@ snapshots = Model(
     constants={"files": 2, "size": 3},
     domains={int: range(0, 4)},
     state_constraint=lambda s: len(s.got) <= s.size,  # as long as a file: a model with a bug may go on
+    check_deadlock=False,
+)
+
+# A barrier of two parties that keeps one reset: parties arrive, give up, wake late, and anyone aborts or resets.
+barrier = Model(
+    BarrierSpec,
+    constants={"parties": 2, "history": 1},
+    domains={int: range(0, 5)},
+    state_constraint=lambda s: s.generation <= 4,
     check_deadlock=False,
 )
