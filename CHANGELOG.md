@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+* Run the dbstat refusal test only where SQLite has dbstat, and give the lease renewal tests a ttl a loaded CI runner renews in time
+* Refuse a SQL write that leaves the largest rowid or AUTOINCREMENT number, after which nodes would pick rowids apart
+* Add clusterio.sqlite3: the sqlite3 module with a SQL database every node shares, each write run on every node in log order
+* Run the fault tests' clients on until enough operations complete, so a slow runner checks as much as a fast one
+
 ## 0.7.0
 
 * Stop the orphan test's submitter only once the worker's node has its tasks, and drop a debug print
