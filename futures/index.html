@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Running tasks — ClusterIO</title>
+<meta name="description" content="clusterio.executor: concurrent.futures with the cluster&#x27;s nodes as workers.">
+<link rel="canonical" href="https://clusterio.julin.ai/futures/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ClusterIO">
+<meta property="og:title" content="Running tasks — ClusterIO">
+<meta property="og:description" content="clusterio.executor: concurrent.futures with the cluster&#x27;s nodes as workers.">
+<meta property="og:url" content="https://clusterio.julin.ai/futures/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Running tasks", "description": "clusterio.executor: concurrent.futures with the cluster's nodes as workers.", "url": "https://clusterio.julin.ai/futures/", "codeRepository": "https://github.com/soasme/clusterio", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "version": "0.7.0", "author": {"@type": "Person", "name": "Ju Lin"}}</script>
+<script>(function(){try{var t=localStorage.getItem("clusterio-docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-root="../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <polygon points="12,7.5 16.5,15.5 7.5,15.5" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="12" cy="7.5" r="2" fill="var(--accent)"/><circle cx="16.5" cy="15.5" r="2" fill="var(--accent)"/>
+  <circle cx="7.5" cy="15.5" r="2" fill="var(--accent)"/>
+</svg><span>ClusterIO</span><span class="version-tag">0.7.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation"><a href="../index.html">Get Started</a><a href="../data/index.html" class="active">Guide</a><a href="../examples/index.html">Examples</a><a href="../architecture/index.html">Internals</a><a href="../api/index.html">Reference</a></nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/clusterio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar"><div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../index.html">ClusterIO</a></li><li><a href="../quickstart/index.html">Quick start</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Guide</div><ul class="nav-list"><li><a href="../data/index.html">Shared data</a></li><li><a href="../transactions/index.html">Transactions</a></li><li><a href="../coordination/index.html">Coordination</a></li><li><a href="../scheduling/index.html">Scheduling</a></li><li><a href="../futures/index.html" class="active">Running tasks</a></li><li><a href="../testing/index.html">Testing your app</a></li><li><a href="../configuration/index.html">Configuration and CLI</a></li><li><a href="../embedding/index.html">Embedding</a></li><li><a href="../consistency/index.html">Consistency</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Examples</div><ul class="nav-list"><li><a href="../examples/index.html">Examples</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../architecture/index.html">Architecture</a></li><li><a href="../correctness/index.html">Correctness</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../api/index.html">API reference</a></li><li><a href="../changelog/index.html">Changelog</a></li></ul></div></nav>
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Guide</div>
+      <h1>Running tasks</h1>
+      <p><code>clusterio.executor(name=&quot;default&quot;, max_workers=None)</code> is <code>concurrent.futures.ThreadPoolExecutor</code> with the cluster's nodes as its workers. Every node that makes an executor of a name runs <code>max_workers</code> threads for it; <code>submit</code> on any node gives the task to one of them, on whichever node claims it first, and returns a <code>concurrent.futures.Future</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> <span class="tok-tt">clusterio</span>
+
+
+<span class="tok-kw">def</span> thumbnail(path, width):
+    ...  <span class="tok-cmt"># runs on whichever node claims it</span>
+    <span class="tok-kw">return</span> {<span class="tok-str">&quot;path&quot;</span>: path, <span class="tok-str">&quot;width&quot;</span>: width}
+
+
+pool = <span class="tok-tt">clusterio</span>.executor(<span class="tok-str">&quot;images&quot;</span>)  <span class="tok-cmt"># every node: workers for &quot;images&quot;</span>
+future = pool.submit(thumbnail, <span class="tok-str">&quot;cat.png&quot;</span>, <span class="tok-num">200</span>)  <span class="tok-cmt"># any node</span>
+<span class="tok-bi">print</span>(future.result(timeout=<span class="tok-num">30</span>))
+<span class="tok-kw">for</span> result <span class="tok-kw">in</span> pool.map(thumbnail, [<span class="tok-str">&quot;a.png&quot;</span>, <span class="tok-str">&quot;b.png&quot;</span>], [<span class="tok-num">100</span>, <span class="tok-num">100</span>]):
+    <span class="tok-bi">print</span>(result)</code></pre></div>
+<p><code>map</code>, <code>concurrent.futures.wait</code> and <code>as_completed</code> work as they do with any executor. <code>max_workers=0</code> makes an executor that only submits, for a node that should not run tasks; the default is <code>ThreadPoolExecutor</code>'s, <code>min(32, os.cpu_count() + 4)</code>. <code>shutdown(wait=True, cancel_futures=False)</code> and <code>with</code> stop this node's workers, as <code>ThreadPoolExecutor</code>'s do.</p>
+<p>A task is a function at a module's top level, which every node has; its arguments and result are JSON values, as a transaction's are. An exception it raises is raised by <code>result()</code>, as the same class when the submitting node can make it again, else as a <code>RuntimeError</code> that names it.</p>
+<h2 id="once-at-most-or-again-on-failure">Once, at most, or again on failure<a class="anchor" href="#once-at-most-or-again-on-failure" aria-label="Link to this section">#</a></h2>
+<p>Tasks start in the order they were submitted, each claimed by one worker in one step, so none runs twice. <code>cancel()</code> takes back a task no worker has started. While a task runs, its worker renews a lease on it every few seconds; if its node dies, or loses the majority, the lease lapses and the task fails with <code>concurrent.futures.BrokenExecutor</code>. It is not run again, since its node may have done part of its work: submit it again if it is safe to.</p>
+<p>With <code>retries</code>, a task whose node dies, or pauses past its lease, runs again instead, up to that many times more, and fails with <code>BrokenExecutor</code> once they are spent:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>pool = <span class="tok-tt">clusterio</span>.executor(<span class="tok-str">&quot;images&quot;</span>, retries=<span class="tok-num">2</span>)  <span class="tok-cmt"># for tasks safe to run twice</span></code></pre></div>
+<p>A task run again may run twice at once: on the node that paused, which has not yet learned its lease lapsed, and on the next. Each run has a number, and only the task's latest run records its outcome; so a task with retries must be safe to run twice, as writing a result keyed by the task is. A task that ran, even in part, cannot be cancelled, even while it waits to run again.</p>
+<p>A task's record stays in the data until its submitter has the result. While it waits on futures, a submitter renews a lease of its own; if its node dies, or is cut off for longer than the lease, the tasks it submitted that have not started are dropped, and the records of the rest go once they finish. A future whose task was dropped fails with <code>BrokenExecutor</code>; one whose node closed is cancelled.</p>
+<p>So a task submitted by a node that died may never run. An app that must see every task done keeps what it needs to submit it again, and does so for tasks that fail with <code>BrokenExecutor</code>, and for those it finds left undone, as <a href="../examples/index.html">the report service</a> does. A task that may run twice must do its work once: in a transaction that checks it was not done.</p>
+<p>Workers wait for tasks by reading the data their node holds, so an idle executor writes nothing.</p>
+      <nav class="page-pager" aria-label="Page pagination"><a class="pager-link" href="../scheduling/index.html">&larr; Scheduling</a><a class="pager-link" href="../testing/index.html">Testing your app &rarr;</a></nav>
+    </article>
+  </main>
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#once-at-most-or-again-on-failure">Once, at most, or again on failure</a></li></ul></aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap"><input class="search-input" id="search-input" type="search" placeholder="Search the documentation..." autocomplete="off"></div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

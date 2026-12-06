@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scheduling — ClusterIO</title>
+<meta name="description" content="Jobs on a schedule, as the schedule library and APScheduler have them, each run once on one node.">
+<link rel="canonical" href="https://clusterio.julin.ai/scheduling/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ClusterIO">
+<meta property="og:title" content="Scheduling — ClusterIO">
+<meta property="og:description" content="Jobs on a schedule, as the schedule library and APScheduler have them, each run once on one node.">
+<meta property="og:url" content="https://clusterio.julin.ai/scheduling/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Scheduling", "description": "Jobs on a schedule, as the schedule library and APScheduler have them, each run once on one node.", "url": "https://clusterio.julin.ai/scheduling/", "codeRepository": "https://github.com/soasme/clusterio", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "version": "0.7.0", "author": {"@type": "Person", "name": "Ju Lin"}}</script>
+<script>(function(){try{var t=localStorage.getItem("clusterio-docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-root="../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <polygon points="12,7.5 16.5,15.5 7.5,15.5" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="12" cy="7.5" r="2" fill="var(--accent)"/><circle cx="16.5" cy="15.5" r="2" fill="var(--accent)"/>
+  <circle cx="7.5" cy="15.5" r="2" fill="var(--accent)"/>
+</svg><span>ClusterIO</span><span class="version-tag">0.7.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation"><a href="../index.html">Get Started</a><a href="../data/index.html" class="active">Guide</a><a href="../examples/index.html">Examples</a><a href="../architecture/index.html">Internals</a><a href="../api/index.html">Reference</a></nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/clusterio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar"><div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../index.html">ClusterIO</a></li><li><a href="../quickstart/index.html">Quick start</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Guide</div><ul class="nav-list"><li><a href="../data/index.html">Shared data</a></li><li><a href="../transactions/index.html">Transactions</a></li><li><a href="../coordination/index.html">Coordination</a></li><li><a href="../scheduling/index.html" class="active">Scheduling</a></li><li><a href="../futures/index.html">Running tasks</a></li><li><a href="../testing/index.html">Testing your app</a></li><li><a href="../configuration/index.html">Configuration and CLI</a></li><li><a href="../embedding/index.html">Embedding</a></li><li><a href="../consistency/index.html">Consistency</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Examples</div><ul class="nav-list"><li><a href="../examples/index.html">Examples</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../architecture/index.html">Architecture</a></li><li><a href="../correctness/index.html">Correctness</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../api/index.html">API reference</a></li><li><a href="../changelog/index.html">Changelog</a></li></ul></div></nav>
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Guide</div>
+      <h1>Scheduling</h1>
+      <p><code>clusterio.schedule</code> runs jobs on a schedule across the cluster, with the interface of the <a href="https://schedule.readthedocs.io/">schedule</a> library, and APScheduler's <code>add_job</code> arguments. Each run of a job happens once, on one node, whichever node the leader gives the job to:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> <span class="tok-tt">clusterio</span> <span class="tok-kw">import</span> schedule
+
+<span class="tok-kw">def</span> report(kind):
+    ...
+
+schedule.every(<span class="tok-num">10</span>).minutes.do(report, <span class="tok-str">&quot;short&quot;</span>)
+schedule.every().hour.at(<span class="tok-str">&quot;:30&quot;</span>).do(report, <span class="tok-str">&quot;half past&quot;</span>)
+schedule.every().day.at(<span class="tok-str">&quot;10:30&quot;</span>, <span class="tok-str">&quot;Europe/Amsterdam&quot;</span>).do(report, <span class="tok-str">&quot;daily&quot;</span>)
+schedule.every().monday.at(<span class="tok-str">&quot;09:00&quot;</span>).tag(<span class="tok-str">&quot;weekly&quot;</span>).do(report, <span class="tok-str">&quot;weekly&quot;</span>)
+schedule.every(<span class="tok-num">5</span>).to(<span class="tok-num">10</span>).seconds.do(report, <span class="tok-str">&quot;jittered&quot;</span>)
+schedule.every(<span class="tok-num">10</span>).seconds.until(<span class="tok-str">&quot;18:00&quot;</span>).do(report, <span class="tok-str">&quot;office hours&quot;</span>)</code></pre></div>
+<p>Code written for the schedule library runs as it is, once <code>import schedule</code> is <code>from clusterio import schedule</code>: <code>run_pending</code>, <code>run_all</code>, <code>get_jobs</code>, <code>clear</code>, <code>cancel_job</code>, <code>next_run</code>, <code>idle_seconds</code>, the <code>@repeat</code> decorator, and <code>CancelJob</code>, which a job returns to cancel itself. A job's next run is counted from when its last was due, not from when it finished, so a late run does not push back the rest.</p>
+<h2 id="apscheduler-s-arguments">APScheduler's arguments<a class="anchor" href="#apscheduler-s-arguments" aria-label="Link to this section">#</a></h2>
+<p><code>add_job</code> takes the arguments of APScheduler's <code>BaseScheduler.add_job</code>, with the <code>interval</code> and <code>date</code> triggers:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>schedule.add_job(
+    report,
+    <span class="tok-str">&quot;interval&quot;</span>,
+    minutes=<span class="tok-num">5</span>,
+    args=[<span class="tok-str">&quot;metrics&quot;</span>],
+    id=<span class="tok-str">&quot;metrics&quot;</span>,
+    misfire_grace_time=<span class="tok-num">30</span>,  <span class="tok-cmt"># a run later than this is skipped; None runs it however late</span>
+    coalesce=<span class="tok-kw">True</span>,          <span class="tok-cmt"># runs missed while no node could run them run once</span>
+    max_instances=<span class="tok-num">1</span>,        <span class="tok-cmt"># runs of the job at once, on its node</span>
+    replace_existing=<span class="tok-kw">True</span>,  <span class="tok-cmt"># change the job if its definition changed</span>
+)
+schedule.add_job(report, <span class="tok-str">&quot;date&quot;</span>, run_date=<span class="tok-str">&quot;2027-01-01T00:00:00&quot;</span>, args=[<span class="tok-str">&quot;new year&quot;</span>])
+schedule.get_job(<span class="tok-str">&quot;metrics&quot;</span>)
+schedule.remove_job(<span class="tok-str">&quot;metrics&quot;</span>)</code></pre></div>
+<p>For a time of day, a weekday or the minute of an hour, use <code>every().day.at(...)</code> and its kin.</p>
+<h2 id="which-node-runs-a-job">Which node runs a job<a class="anchor" href="#which-node-runs-a-job" aria-label="Link to this section">#</a></h2>
+<p>Every node runs the same code, so every node registers the same jobs as it starts. A job is known by its id, given or taken from its function's name, with <code>#2</code>, <code>#3</code> for the same function registered again; registering a job that exists with the same definition changes nothing. <code>do</code> changes a job whose definition differs, as when the code changed; <code>add_job</code> refuses to, with <code>ConflictingIdError</code>, unless <code>replace_existing</code>.</p>
+<p>The leader gives each job to a node, the one with the fewest jobs, and gives it to another once that node has not answered for three seconds. A node claims each run in the log before it runs it, so a run happens on at most one node, even across a failover. A node that dies after claiming a run loses that run: jobs run at most once per due time, never twice.</p>
+<p>A job's function is found by its module and name on the node that runs it, as a transaction's is, so it is a function at a module's top level, and its arguments are JSON values. Jobs run on threads of the node; a job that raises is logged, and runs again when next due. <code>run_pending()</code> runs what is due on this node at once, in the caller's thread; nothing needs to call it.</p>
+<p>A time of day without a time zone is the local time of the node that computes the next run. Name the time zone when nodes run in different ones.</p>
+      <nav class="page-pager" aria-label="Page pagination"><a class="pager-link" href="../coordination/index.html">&larr; Coordination</a><a class="pager-link" href="../futures/index.html">Running tasks &rarr;</a></nav>
+    </article>
+  </main>
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#apscheduler-s-arguments">APScheduler&#x27;s arguments</a></li><li><a href="#which-node-runs-a-job">Which node runs a job</a></li></ul></aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap"><input class="search-input" id="search-input" type="search" placeholder="Search the documentation..." autocomplete="off"></div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

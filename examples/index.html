@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Examples — ClusterIO</title>
+<meta name="description" content="An etcd-like key-value server, a work queue and a cron scheduler.">
+<link rel="canonical" href="https://clusterio.julin.ai/examples/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ClusterIO">
+<meta property="og:title" content="Examples — ClusterIO">
+<meta property="og:description" content="An etcd-like key-value server, a work queue and a cron scheduler.">
+<meta property="og:url" content="https://clusterio.julin.ai/examples/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Examples", "description": "An etcd-like key-value server, a work queue and a cron scheduler.", "url": "https://clusterio.julin.ai/examples/", "codeRepository": "https://github.com/soasme/clusterio", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "version": "0.7.0", "author": {"@type": "Person", "name": "Ju Lin"}}</script>
+<script>(function(){try{var t=localStorage.getItem("clusterio-docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-root="../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <polygon points="12,7.5 16.5,15.5 7.5,15.5" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="12" cy="7.5" r="2" fill="var(--accent)"/><circle cx="16.5" cy="15.5" r="2" fill="var(--accent)"/>
+  <circle cx="7.5" cy="15.5" r="2" fill="var(--accent)"/>
+</svg><span>ClusterIO</span><span class="version-tag">0.7.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation"><a href="../index.html">Get Started</a><a href="../data/index.html">Guide</a><a href="../examples/index.html" class="active">Examples</a><a href="../architecture/index.html">Internals</a><a href="../api/index.html">Reference</a></nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/clusterio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar"><div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../index.html">ClusterIO</a></li><li><a href="../quickstart/index.html">Quick start</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Guide</div><ul class="nav-list"><li><a href="../data/index.html">Shared data</a></li><li><a href="../transactions/index.html">Transactions</a></li><li><a href="../coordination/index.html">Coordination</a></li><li><a href="../scheduling/index.html">Scheduling</a></li><li><a href="../futures/index.html">Running tasks</a></li><li><a href="../testing/index.html">Testing your app</a></li><li><a href="../configuration/index.html">Configuration and CLI</a></li><li><a href="../embedding/index.html">Embedding</a></li><li><a href="../consistency/index.html">Consistency</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Examples</div><ul class="nav-list"><li><a href="../examples/index.html" class="active">Examples</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../architecture/index.html">Architecture</a></li><li><a href="../correctness/index.html">Correctness</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../api/index.html">API reference</a></li><li><a href="../changelog/index.html">Changelog</a></li></ul></div></nav>
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Examples</div>
+      <h1>Examples</h1>
+      <p>Each example is a plain Python module, started with <code>clusterio run</code>, and each runs in ClusterIO's tests, on one node and on three.</p>
+<h2 id="a-key-value-server">A key-value server<a class="anchor" href="#a-key-value-server" aria-label="Link to this section">#</a></h2>
+<p>An etcd-like store over HTTP: <code>GET</code>, <code>PUT</code>, <code>DELETE</code>, and compare-and-set with <code>?prev=</code>. Run it on three hosts and any of them serves any key.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">sh</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-prompt">$ </span>PORT=8080 clusterio run examples/kv.py:serve
+<span class="tok-prompt">$ </span>curl -X PUT localhost:8080/greeting -d hello
+hello
+<span class="tok-prompt">$ </span>curl -X PUT <span class="tok-str">&#x27;localhost:8080/greeting?prev=hello&#x27;</span> -d hi
+hi
+<span class="tok-prompt">$ </span>curl -X PUT <span class="tok-str">&#x27;localhost:8080/greeting?prev=hello&#x27;</span> -d hey     <span class="tok-cmt"># 409: it changed</span>
+hi</code></pre></div>
+<div class="code-wrap"><div class="code-head"><span class="code-label">examples/kv.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-str">&quot;&quot;&quot;An etcd-like key-value store over HTTP.
+
+clusterio run examples/kv.py:serve        # PORT=8080 by default
+
+curl -X PUT localhost:8080/greeting -d hello
+curl localhost:8080/greeting
+curl -X PUT &#x27;localhost:8080/greeting?prev=hello&#x27; -d hi    # compare-and-set: 409 if it changed
+curl -X DELETE localhost:8080/greeting
+&quot;&quot;&quot;</span>
+
+<span class="tok-kw">import</span> os
+<span class="tok-kw">from</span> http.server <span class="tok-kw">import</span> BaseHTTPRequestHandler, ThreadingHTTPServer
+<span class="tok-kw">from</span> urllib.parse <span class="tok-kw">import</span> parse_qs, urlsplit
+
+<span class="tok-kw">import</span> <span class="tok-tt">clusterio</span>
+
+store = <span class="tok-tt">clusterio</span>.<span class="tok-bi">dict</span>(<span class="tok-str">&quot;kv&quot;</span>)
+
+
+<span class="tok-dec">@clusterio.transaction</span>
+<span class="tok-kw">def</span> compare_and_set(key, prev, value):
+    <span class="tok-kw">if</span> store.get(key) != prev:
+        <span class="tok-kw">return</span> <span class="tok-kw">False</span>
+    store[key] = value
+    <span class="tok-kw">return</span> <span class="tok-kw">True</span>
+
+
+<span class="tok-kw">class</span> Handler(BaseHTTPRequestHandler):
+    <span class="tok-kw">def</span> do_GET(self):
+        key = urlsplit(self.path).path
+        <span class="tok-kw">if</span> key <span class="tok-kw">in</span> store:
+            self.reply(<span class="tok-num">200</span>, store[key])
+        <span class="tok-kw">else</span>:
+            self.reply(<span class="tok-num">404</span>, <span class="tok-str">&quot;&quot;</span>)
+
+    <span class="tok-kw">def</span> do_PUT(self):
+        url = urlsplit(self.path)
+        value = self.rfile.read(<span class="tok-bi">int</span>(self.headers.get(<span class="tok-str">&quot;Content-Length&quot;</span>, <span class="tok-num">0</span>))).decode()
+        prev = parse_qs(url.query).get(<span class="tok-str">&quot;prev&quot;</span>)
+        <span class="tok-kw">if</span> prev <span class="tok-kw">is</span> <span class="tok-kw">None</span>:
+            store[url.path] = value
+            self.reply(<span class="tok-num">200</span>, value)
+        <span class="tok-kw">elif</span> compare_and_set(url.path, prev[<span class="tok-num">0</span>], value):
+            self.reply(<span class="tok-num">200</span>, value)
+        <span class="tok-kw">else</span>:
+            self.reply(<span class="tok-num">409</span>, store.get(url.path, <span class="tok-str">&quot;&quot;</span>))
+
+    <span class="tok-kw">def</span> do_DELETE(self):
+        self.reply(<span class="tok-num">200</span>, store.pop(urlsplit(self.path).path, <span class="tok-str">&quot;&quot;</span>))
+
+    <span class="tok-kw">def</span> reply(self, status, body):
+        data = body.encode()
+        self.send_response(status)
+        self.send_header(<span class="tok-str">&quot;Content-Length&quot;</span>, <span class="tok-bi">str</span>(<span class="tok-bi">len</span>(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    <span class="tok-kw">def</span> log_message(self, *args):
+        <span class="tok-kw">pass</span>
+
+
+<span class="tok-kw">def</span> serve():
+    ThreadingHTTPServer((<span class="tok-str">&quot;127.0.0.1&quot;</span>, <span class="tok-bi">int</span>(os.environ.get(<span class="tok-str">&quot;PORT&quot;</span>, <span class="tok-num">8080</span>))), Handler).serve_forever()</code></pre></div>
+<h2 id="a-report-service">A report service<a class="anchor" href="#a-report-service" aria-label="Link to this section">#</a></h2>
+<p>Post a text to any node; a worker on any node counts its words, and any node serves the report. It puts most of ClusterIO to work: <code>count</code> for ids, <code>counter</code> for stats, <code>lru_cache</code> so each text is counted once for the cluster, <code>executor</code> for the work, <code>condition</code> to wait for a report, and <code>schedule</code> for a sweep that runs once a minute on one node.</p>
+<p>Its tasks run again when their node dies mid-run, with <code>retries</code>, so a task may run twice: <code>record</code> stores a report in one transaction, once, which makes that safe. A task submitted by a node that died is dropped, so the sweep submits again the reports left pending.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">sh</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-prompt">$ </span>PORT=8080 clusterio run examples/reports.py:serve      <span class="tok-cmt"># on every node</span>
+<span class="tok-prompt">$ </span>curl -X POST localhost:8080/reports -d <span class="tok-str">&#x27;the cat and the hat&#x27;</span>
+{<span class="tok-str">&quot;id&quot;</span>: 1}
+<span class="tok-prompt">$ </span>curl localhost:8080/reports/1
+{<span class="tok-str">&quot;state&quot;</span>: <span class="tok-str">&quot;done&quot;</span>, <span class="tok-str">&quot;top&quot;</span>: [[<span class="tok-str">&quot;the&quot;</span>, 2], [<span class="tok-str">&quot;cat&quot;</span>, 1], [<span class="tok-str">&quot;and&quot;</span>, 1], [<span class="tok-str">&quot;hat&quot;</span>, 1]], <span class="tok-str">&quot;words&quot;</span>: 5}</code></pre></div>
+<div class="code-wrap"><div class="code-head"><span class="code-label">examples/reports.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-str">&quot;&quot;&quot;A report service: post a text, a worker on any node counts its words, and any node serves the report.
+
+A task whose node dies mid-run runs again, up to three times more. A report
+whose submitter died too stays pending, so a sweep, once a minute on one
+node, submits again the reports pending for long. Both are safe because
+``record`` stores a report once.
+
+clusterio run examples/reports.py:serve     # on every node; PORT=8080 by default
+
+curl -X POST localhost:8080/reports -d &#x27;the cat and the hat&#x27;     # the report&#x27;s id: 1
+curl localhost:8080/reports/1                                    # waits until it is ready
+curl localhost:8080/stats
+&quot;&quot;&quot;</span>
+
+<span class="tok-kw">import</span> collections
+<span class="tok-kw">import</span> functools
+<span class="tok-kw">import</span> json
+<span class="tok-kw">import</span> os
+<span class="tok-kw">import</span> re
+<span class="tok-kw">from</span> http.server <span class="tok-kw">import</span> BaseHTTPRequestHandler, ThreadingHTTPServer
+
+<span class="tok-kw">import</span> <span class="tok-tt">clusterio</span>
+
+ids = <span class="tok-tt">clusterio</span>.count(<span class="tok-str">&quot;reports.ids&quot;</span>, start=<span class="tok-num">1</span>)  <span class="tok-cmt"># unique on every node</span>
+reports = <span class="tok-tt">clusterio</span>.<span class="tok-bi">dict</span>(<span class="tok-str">&quot;reports&quot;</span>)
+stats = <span class="tok-tt">clusterio</span>.counter(<span class="tok-str">&quot;reports.stats&quot;</span>)
+ready = <span class="tok-tt">clusterio</span>.condition(<span class="tok-str">&quot;reports.ready&quot;</span>)
+
+
+<span class="tok-dec">@clusterio.lru_cache</span>(maxsize=<span class="tok-num">1024</span>)
+<span class="tok-kw">def</span> count_words(text):
+    <span class="tok-str">&quot;&quot;&quot;The ten commonest words and the number of words: computed once for the cluster per text.&quot;&quot;&quot;</span>
+    words = re.findall(<span class="tok-str">r&quot;[a-z&#x27;]+&quot;</span>, text.lower())
+    <span class="tok-kw">return</span> {<span class="tok-str">&quot;top&quot;</span>: collections.Counter(words).most_common(<span class="tok-num">10</span>), <span class="tok-str">&quot;words&quot;</span>: <span class="tok-bi">len</span>(words)}
+
+
+<span class="tok-dec">@clusterio.transaction</span>
+<span class="tok-kw">def</span> record(report_id, result):
+    <span class="tok-str">&quot;&quot;&quot;Store a report and count it, in one step; once only, for a task run again.&quot;&quot;&quot;</span>
+    <span class="tok-kw">if</span> reports[<span class="tok-bi">str</span>(report_id)][<span class="tok-str">&quot;state&quot;</span>] == <span class="tok-str">&quot;done&quot;</span>:
+        <span class="tok-kw">return</span>
+    reports[<span class="tok-bi">str</span>(report_id)] = {<span class="tok-str">&quot;state&quot;</span>: <span class="tok-str">&quot;done&quot;</span>, **result}
+    stats[<span class="tok-str">&quot;done&quot;</span>] += <span class="tok-num">1</span>
+
+
+<span class="tok-kw">def</span> make_report(report_id, text):
+    <span class="tok-str">&quot;&quot;&quot;A task: runs on whichever node&#x27;s worker takes it; again if that node dies first, or twice at once.&quot;&quot;&quot;</span>
+    record(report_id, count_words(text))
+    <span class="tok-kw">with</span> ready:
+        ready.notify_all()
+
+
+<span class="tok-dec">@functools.cache</span>
+<span class="tok-kw">def</span> submitter():
+    <span class="tok-kw">return</span> <span class="tok-tt">clusterio</span>.executor(<span class="tok-str">&quot;reports&quot;</span>, max_workers=<span class="tok-num">0</span>, retries=<span class="tok-num">3</span>)  <span class="tok-cmt"># submits; the workers are start()&#x27;s</span>
+
+
+<span class="tok-kw">def</span> start(workers=<span class="tok-num">4</span>, cluster=<span class="tok-kw">None</span>):
+    <span class="tok-str">&quot;&quot;&quot;This node&#x27;s workers for reports.&quot;&quot;&quot;</span>
+    <span class="tok-kw">return</span> <span class="tok-tt">clusterio</span>.executor(<span class="tok-str">&quot;reports&quot;</span>, max_workers=workers, cluster=cluster)
+
+
+<span class="tok-kw">def</span> submit(text):
+    report_id = next(ids)
+    reports[<span class="tok-bi">str</span>(report_id)] = {<span class="tok-str">&quot;state&quot;</span>: <span class="tok-str">&quot;pending&quot;</span>, <span class="tok-str">&quot;text&quot;</span>: text, <span class="tok-str">&quot;since&quot;</span>: <span class="tok-tt">clusterio</span>.<span class="tok-tt">now</span>()}
+    stats[<span class="tok-str">&quot;submitted&quot;</span>] += <span class="tok-num">1</span>
+    run(report_id, text)
+    <span class="tok-kw">return</span> report_id
+
+
+<span class="tok-kw">def</span> run(report_id, text):
+    submitter().submit(make_report, report_id, text)
+
+
+<span class="tok-kw">def</span> sweep(older_than=<span class="tok-num">60.0</span>):
+    <span class="tok-str">&quot;&quot;&quot;Submit again the reports pending for over ``older_than`` seconds: their submitter may have died.&quot;&quot;&quot;</span>
+    <span class="tok-tt">now</span> = <span class="tok-tt">clusterio</span>.<span class="tok-tt">now</span>()
+    <span class="tok-kw">for</span> report_id, report <span class="tok-kw">in</span> reports.items():
+        <span class="tok-kw">if</span> report[<span class="tok-str">&quot;state&quot;</span>] == <span class="tok-str">&quot;pending&quot;</span> <span class="tok-kw">and</span> <span class="tok-tt">now</span> - report[<span class="tok-str">&quot;since&quot;</span>] &gt; older_than:
+            run(<span class="tok-bi">int</span>(report_id), report[<span class="tok-str">&quot;text&quot;</span>])
+
+
+<span class="tok-kw">def</span> wait(report_id, timeout=<span class="tok-num">10.0</span>):
+    <span class="tok-str">&quot;&quot;&quot;The report once it is done, or None after ``timeout`` seconds.&quot;&quot;&quot;</span>
+
+    <span class="tok-kw">def</span> done():
+        <span class="tok-kw">return</span> reports.get(<span class="tok-bi">str</span>(report_id), {}).get(<span class="tok-str">&quot;state&quot;</span>) == <span class="tok-str">&quot;done&quot;</span>
+
+    <span class="tok-kw">with</span> ready:
+        <span class="tok-kw">if</span> <span class="tok-kw">not</span> ready.wait_for(done, timeout):
+            <span class="tok-kw">return</span> <span class="tok-kw">None</span>
+    <span class="tok-kw">return</span> reports[<span class="tok-bi">str</span>(report_id)]
+
+
+<span class="tok-kw">class</span> Handler(BaseHTTPRequestHandler):
+    <span class="tok-kw">def</span> do_POST(self):
+        <span class="tok-kw">if</span> self.path != <span class="tok-str">&quot;/reports&quot;</span>:
+            <span class="tok-kw">return</span> self.reply(<span class="tok-num">404</span>, {<span class="tok-str">&quot;error&quot;</span>: <span class="tok-str">&quot;not found&quot;</span>})
+        text = self.rfile.read(<span class="tok-bi">int</span>(self.headers.get(<span class="tok-str">&quot;Content-Length&quot;</span>, <span class="tok-num">0</span>))).decode()
+        self.reply(<span class="tok-num">201</span>, {<span class="tok-str">&quot;id&quot;</span>: submit(text)})
+
+    <span class="tok-kw">def</span> do_GET(self):
+        <span class="tok-kw">if</span> self.path == <span class="tok-str">&quot;/stats&quot;</span>:
+            <span class="tok-kw">return</span> self.reply(<span class="tok-num">200</span>, <span class="tok-bi">dict</span>(stats))
+        match = re.fullmatch(<span class="tok-str">r&quot;/reports/(\d+)&quot;</span>, self.path)
+        report = match <span class="tok-kw">and</span> wait(<span class="tok-bi">int</span>(match.group(<span class="tok-num">1</span>)))
+        self.reply(<span class="tok-num">200</span>, report) <span class="tok-kw">if</span> report <span class="tok-kw">else</span> self.reply(<span class="tok-num">404</span>, {<span class="tok-str">&quot;error&quot;</span>: <span class="tok-str">&quot;no such report, or not ready&quot;</span>})
+
+    <span class="tok-kw">def</span> reply(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header(<span class="tok-str">&quot;Content-Type&quot;</span>, <span class="tok-str">&quot;application/json&quot;</span>)
+        self.send_header(<span class="tok-str">&quot;Content-Length&quot;</span>, <span class="tok-bi">str</span>(<span class="tok-bi">len</span>(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+<span class="tok-kw">def</span> serve():
+    start()
+    <span class="tok-tt">clusterio</span>.schedule.add_job(sweep, <span class="tok-str">&quot;interval&quot;</span>, minutes=<span class="tok-num">1</span>, id=<span class="tok-str">&quot;reports.sweep&quot;</span>, replace_existing=<span class="tok-kw">True</span>)
+    ThreadingHTTPServer((<span class="tok-str">&quot;&quot;</span>, <span class="tok-bi">int</span>(os.environ.get(<span class="tok-str">&quot;PORT&quot;</span>, <span class="tok-str">&quot;8080&quot;</span>))), Handler).serve_forever()</code></pre></div>
+<p>Its tests, <code>examples/test_reports.py</code>, use the <a href="../testing/index.html">pytest fixtures</a> ClusterIO installs, and crash the leader while reports are made:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">examples/test_reports.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-str">&quot;&quot;&quot;Tests of examples/reports.py, with the fixtures clusterio installs for pytest: how to test a clusterio app.&quot;&quot;&quot;</span>
+
+<span class="tok-kw">import</span> concurrent.futures
+
+<span class="tok-kw">import</span> pytest
+<span class="tok-kw">import</span> reports
+
+
+<span class="tok-kw">def</span> test_a_report_counts_the_words(clusterio_node):
+    <span class="tok-kw">with</span> reports.start(workers=<span class="tok-num">1</span>):
+        report_id = reports.submit(<span class="tok-str">&quot;The cat and the hat&quot;</span>)
+        report = reports.wait(report_id)
+        <span class="tok-kw">assert</span> report[<span class="tok-str">&quot;top&quot;</span>] == [[<span class="tok-str">&quot;the&quot;</span>, <span class="tok-num">2</span>], [<span class="tok-str">&quot;cat&quot;</span>, <span class="tok-num">1</span>], [<span class="tok-str">&quot;and&quot;</span>, <span class="tok-num">1</span>], [<span class="tok-str">&quot;hat&quot;</span>, <span class="tok-num">1</span>]] <span class="tok-kw">and</span> report[<span class="tok-str">&quot;words&quot;</span>] == <span class="tok-num">5</span>
+        <span class="tok-kw">assert</span> reports.stats[<span class="tok-str">&quot;done&quot;</span>] == <span class="tok-num">1</span>
+
+
+<span class="tok-kw">def</span> test_reports_posted_at_once_get_their_own_ids(clusterio_node):
+    <span class="tok-kw">with</span> reports.start(workers=<span class="tok-num">4</span>), concurrent.futures.ThreadPoolExecutor(<span class="tok-num">8</span>) <span class="tok-kw">as</span> clients:
+        ids = <span class="tok-bi">list</span>(clients.map(reports.submit, [<span class="tok-str">&quot;a b&quot;</span>, <span class="tok-str">&quot;b c&quot;</span>] * <span class="tok-num">10</span>))
+        <span class="tok-kw">assert</span> sorted(ids) == <span class="tok-bi">list</span>(<span class="tok-bi">range</span>(<span class="tok-num">1</span>, <span class="tok-num">21</span>))
+        <span class="tok-kw">assert</span> all(reports.wait(i) <span class="tok-kw">for</span> i <span class="tok-kw">in</span> ids)
+        <span class="tok-kw">assert</span> reports.stats == {<span class="tok-str">&quot;submitted&quot;</span>: <span class="tok-num">20</span>, <span class="tok-str">&quot;done&quot;</span>: <span class="tok-num">20</span>}
+        <span class="tok-kw">assert</span> reports.count_words.cache_info().currsize == <span class="tok-num">2</span>  <span class="tok-cmt"># each text counted once, for the cluster</span>
+
+
+<span class="tok-dec">@pytest.mark.clusterio</span>(size=<span class="tok-num">3</span>)
+<span class="tok-kw">def</span> test_reports_are_made_while_the_leader_crashes(clusterio_cluster):
+    pools = [reports.start(workers=<span class="tok-num">2</span>, cluster=node) <span class="tok-kw">for</span> node <span class="tok-kw">in</span> clusterio_cluster]
+    <span class="tok-kw">try</span>:
+        before = [reports.submit(<span class="tok-str">f&quot;report {n}&quot;</span>) <span class="tok-kw">for</span> n <span class="tok-kw">in</span> <span class="tok-bi">range</span>(<span class="tok-num">5</span>)]
+        clusterio_cluster.crash(clusterio_cluster.leader().node)  <span class="tok-cmt"># the module functions move to the next leader</span>
+        after = [reports.submit(<span class="tok-str">f&quot;report {n}&quot;</span>) <span class="tok-kw">for</span> n <span class="tok-kw">in</span> <span class="tok-bi">range</span>(<span class="tok-num">5</span>, <span class="tok-num">10</span>)]
+        reports.sweep(older_than=<span class="tok-num">0</span>)  <span class="tok-cmt"># what the minutely sweep does: the crashed node&#x27;s reports are run again</span>
+        ids = before + after
+        <span class="tok-kw">assert</span> <span class="tok-bi">len</span>(<span class="tok-bi">set</span>(ids)) == <span class="tok-num">10</span>
+        <span class="tok-kw">assert</span> all(reports.wait(i, timeout=<span class="tok-num">20</span>) <span class="tok-kw">for</span> i <span class="tok-kw">in</span> ids)
+        <span class="tok-kw">assert</span> reports.stats[<span class="tok-str">&quot;done&quot;</span>] == <span class="tok-num">10</span>  <span class="tok-cmt"># each ran once</span>
+    <span class="tok-kw">finally</span>:
+        <span class="tok-kw">for</span> pool <span class="tok-kw">in</span> pools:
+            pool.shutdown(wait=<span class="tok-kw">False</span>, cancel_futures=<span class="tok-kw">True</span>)</code></pre></div>
+<h2 id="a-work-queue">A work queue<a class="anchor" href="#a-work-queue" aria-label="Link to this section">#</a></h2>
+<p>Producers put jobs on a shared queue; workers on any node get each job once.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">sh</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-prompt">$ </span>clusterio run examples/work_queue.py:produce
+<span class="tok-prompt">$ </span>clusterio run examples/work_queue.py:work</code></pre></div>
+<div class="code-wrap"><div class="code-head"><span class="code-label">examples/work_queue.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-str">&quot;&quot;&quot;A work queue: producers put jobs, workers on any node get each job once.
+
+clusterio run examples/work_queue.py:produce
+clusterio run examples/work_queue.py:work
+&quot;&quot;&quot;</span>
+
+<span class="tok-kw">import</span> queue
+
+<span class="tok-kw">import</span> <span class="tok-tt">clusterio</span>
+
+jobs = <span class="tok-tt">clusterio</span>.queue(<span class="tok-str">&quot;jobs&quot;</span>)
+results = <span class="tok-tt">clusterio</span>.<span class="tok-bi">dict</span>(<span class="tok-str">&quot;results&quot;</span>)
+
+
+<span class="tok-kw">def</span> produce(count=<span class="tok-num">10</span>):
+    <span class="tok-kw">for</span> n <span class="tok-kw">in</span> <span class="tok-bi">range</span>(count):
+        jobs.put({<span class="tok-str">&quot;n&quot;</span>: n})
+
+
+<span class="tok-kw">def</span> work(idle_exit=<span class="tok-num">1.0</span>):
+    <span class="tok-kw">while</span> <span class="tok-kw">True</span>:
+        <span class="tok-kw">try</span>:
+            job = jobs.get(timeout=idle_exit)
+        <span class="tok-kw">except</span> queue.Empty:
+            <span class="tok-kw">return</span>
+        results[<span class="tok-bi">str</span>(job[<span class="tok-str">&quot;n&quot;</span>])] = job[<span class="tok-str">&quot;n&quot;</span>] ** <span class="tok-num">2</span></code></pre></div>
+<h2 id="a-cron-scheduler">A cron scheduler<a class="anchor" href="#a-cron-scheduler" aria-label="Link to this section">#</a></h2>
+<p>Every node runs the scheduler, and each job runs once per period, on one node, whichever nodes are up. Each node tries to claim the jobs that are due; the claim is a transaction keyed by the job and its time slot, so exactly one claim wins.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">sh</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-prompt">$ </span>CLUSTERIO_NODE=a clusterio run examples/cron.py:main
+a runs heartbeat
+a runs report</code></pre></div>
+<div class="code-wrap"><div class="code-head"><span class="code-label">examples/cron.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-str">&quot;&quot;&quot;A cron scheduler: run on every node, and each job runs once per period, on one node.
+
+    clusterio run examples/cron.py:main
+
+Each node wakes every second and tries to claim the jobs that are due. The
+claim is a transaction, so for each job and period exactly one node wins,
+whichever nodes are up.
+&quot;&quot;&quot;</span>
+
+<span class="tok-kw">import</span> os
+<span class="tok-kw">import</span> time
+
+<span class="tok-kw">import</span> <span class="tok-tt">clusterio</span>
+
+JOBS = {<span class="tok-str">&quot;heartbeat&quot;</span>: <span class="tok-num">2</span>, <span class="tok-str">&quot;report&quot;</span>: <span class="tok-num">5</span>}  <span class="tok-cmt"># name: period in seconds</span>
+
+
+<span class="tok-dec">@clusterio.transaction</span>
+<span class="tok-kw">def</span> claim(job, period, node):
+    slot = <span class="tok-bi">int</span>(<span class="tok-tt">clusterio</span>.<span class="tok-tt">now</span>() // period)
+    last = <span class="tok-tt">clusterio</span>.<span class="tok-bi">dict</span>(<span class="tok-str">&quot;cron.last&quot;</span>)
+    <span class="tok-kw">if</span> last.get(job, -<span class="tok-num">1</span>) &gt;= slot:
+        <span class="tok-kw">return</span> <span class="tok-kw">False</span>
+    last[job] = slot
+    <span class="tok-tt">clusterio</span>.<span class="tok-bi">list</span>(<span class="tok-str">&quot;cron.runs&quot;</span>).append({<span class="tok-str">&quot;job&quot;</span>: job, <span class="tok-str">&quot;slot&quot;</span>: slot, <span class="tok-str">&quot;node&quot;</span>: node})
+    <span class="tok-kw">return</span> <span class="tok-kw">True</span>
+
+
+<span class="tok-kw">def</span> main(seconds=<span class="tok-kw">None</span>):
+    node = os.environ.get(<span class="tok-str">&quot;CLUSTERIO_NODE&quot;</span>, <span class="tok-str">&quot;local&quot;</span>)
+    seconds = seconds <span class="tok-kw">or</span> <span class="tok-bi">float</span>(os.environ.get(<span class="tok-str">&quot;CRON_SECONDS&quot;</span>, <span class="tok-str">&quot;inf&quot;</span>))
+    start = time.monotonic()
+    <span class="tok-kw">while</span> time.monotonic() - start &lt; seconds:
+        <span class="tok-kw">for</span> job, period <span class="tok-kw">in</span> JOBS.items():
+            <span class="tok-kw">if</span> claim(job, period, node):
+                <span class="tok-bi">print</span>(<span class="tok-str">f&quot;{node} runs {job}&quot;</span>, flush=<span class="tok-kw">True</span>)
+        time.sleep(<span class="tok-num">1</span>)</code></pre></div>
+<h2 id="more-ideas">More ideas<a class="anchor" href="#more-ideas" aria-label="Link to this section">#</a></h2>
+<ul><li><strong>Leader election</strong>: hold <code>clusterio.lock(&quot;leader&quot;)</code>; the holder does the work, and another takes over within <code>ttl</code> if it dies.</li><li><strong>Service discovery</strong>: each service writes its address to <code>clusterio.dict(&quot;services&quot;)</code> and renews a timestamp; readers skip stale ones.</li><li><strong>Feature flags and configuration</strong>: a <code>dict</code> every host reads locally, at the cost of a SQLite query.</li><li><strong>Rate limits and quotas</strong>: a transaction that counts requests per key and time slot.</li><li><strong>Exactly-once jobs</strong>: claim each job in a transaction before running it, as the cron scheduler does.</li></ul>
+      <nav class="page-pager" aria-label="Page pagination"><a class="pager-link" href="../consistency/index.html">&larr; Consistency</a><a class="pager-link" href="../architecture/index.html">Architecture &rarr;</a></nav>
+    </article>
+  </main>
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#a-key-value-server">A key-value server</a></li><li><a href="#a-report-service">A report service</a></li><li><a href="#a-work-queue">A work queue</a></li><li><a href="#a-cron-scheduler">A cron scheduler</a></li><li><a href="#more-ideas">More ideas</a></li></ul></aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap"><input class="search-input" id="search-input" type="search" placeholder="Search the documentation..." autocomplete="off"></div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+<script src="../assets/docs.js"></script>
+</body>
+</html>
