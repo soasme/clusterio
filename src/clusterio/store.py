@@ -1,6 +1,6 @@
 """SQLite: the Raft term, vote and log, and the tables the log is applied to.
 
-A log entry is a JSON object ``{"id": ..., "now": ..., "op": [name, *args]}``.
+A log entry is a JSON object ``{"id": ..., "low": ..., "now": ..., "op": [name, *args]}``.
 ``apply`` runs committed entries through ``OPS`` and records the last index
 applied in the same transaction, so a restart never applies an entry twice.
 The read functions take any connection, so the same queries serve a
@@ -22,13 +22,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from . import sql
+from . import protocols, sql
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS log (idx INTEGER PRIMARY KEY, term INTEGER NOT NULL, entry TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, idx INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS requests_idx ON requests (idx);
+CREATE TABLE IF NOT EXISTS writers (writer TEXT PRIMARY KEY, floor INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS requests (writer TEXT, seq INTEGER, PRIMARY KEY (writer, seq)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS dicts (name TEXT, key TEXT, value TEXT NOT NULL, PRIMARY KEY (name, key));
 CREATE TABLE IF NOT EXISTS lists (name TEXT, pos INTEGER, value TEXT NOT NULL, PRIMARY KEY (name, pos)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
@@ -124,10 +124,6 @@ def _config(value: Any) -> dict[str, str] | None:
     return value
 
 
-# Entries remember their request id this many indexes, so a retried write is applied once.
-DEDUPE_WINDOW = 10_000
-
-
 def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
     if readonly:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, isolation_level=None, check_same_thread=False)
@@ -137,6 +133,7 @@ def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
         if not readonly:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=FULL")
+            _migrate(conn)
             conn.executescript(SCHEMA)
         conn.execute("PRAGMA busy_timeout=5000")
     except BaseException:  # not a database, or not writable: close it rather than leave it to the collector
@@ -390,16 +387,22 @@ class Store:
                     continue
                 results.append(self._apply_one(index, entry))
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('applied', ?)", (first + len(entries) - 1,))
-            self.conn.execute("DELETE FROM requests WHERE idx <= ?", (first + len(entries) - 1 - DEDUPE_WINDOW,))
         return results
 
     def _apply_one(self, index: int, entry: dict[str, Any]) -> Applied:
         """Apply one well-formed entry, as ``parse_entry`` gives it."""
         rid = entry.get("id")
-        if rid is not None:
-            if self.conn.execute("SELECT 1 FROM requests WHERE id = ?", (rid,)).fetchone():
+        if rid is not None:  # a write: applied once, however often and late its copies come (``protocols.WriteSpec``)
+            writer, seq = request(rid)
+            row = self.conn.execute("SELECT floor FROM writers WHERE writer = ?", (writer,)).fetchone()
+            floor = row[0] if row else 0
+            applied = self.conn.execute("SELECT 1 FROM requests WHERE writer = ? AND seq = ?", (writer, seq)).fetchone()
+            if protocols.stale(seq, floor, applied is not None):
                 return Applied(None)
-            self.conn.execute("INSERT INTO requests VALUES (?, ?)", (rid, index))
+            floor = max(floor, entry.get("low", 0))
+            self.conn.execute("INSERT OR REPLACE INTO writers VALUES (?, ?)", (writer, floor))
+            self.conn.execute("INSERT INTO requests VALUES (?, ?)", (writer, seq))
+            self.conn.execute("DELETE FROM requests WHERE writer = ? AND seq < ?", (writer, floor))
         clock = max(self.meta("now", 0.0), entry["now"])
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('now', ?)", (clock,))
         op, *args = entry["op"]
@@ -443,7 +446,8 @@ class Store:
 
 
 def parse_entry(text: str) -> dict[str, Any] | None:
-    """The entry ``text`` encodes, or None unless it is ``{"id": str | None, "now": number, "op": [str, ...]}``."""
+    """The entry ``text`` encodes, or None unless it is ``{"id": "writer:seq" | None, "now": number, "op": [str, ...]}``,
+    with ``"low": int`` beside an id or not."""
     try:
         _check_utf8(text)  # the log stores it as UTF-8
         entry = json.loads(text)
@@ -452,13 +456,39 @@ def parse_entry(text: str) -> dict[str, Any] | None:
     if not isinstance(entry, dict) or _depth(entry) > ENTRY_DEPTH:
         return None
     rid, now, op = entry.get("id"), entry.get("now"), entry.get("op")
-    if not (rid is None or isinstance(rid, str)):
+    if not (rid is None or (isinstance(rid, str) and request(rid)[1] >= 0)):
+        return None
+    low = entry.get("low", 0)
+    if isinstance(low, bool) or not isinstance(low, int) or low < 0:
         return None
     if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
         return None
     if not isinstance(op, list) or not op or not isinstance(op[0], str):
         return None
     return entry
+
+
+def request(rid: str) -> tuple[str, int]:
+    """A write's writer, a node's run, and its number there; number -1 if ``rid`` is not ``writer:seq``."""
+    writer, _, seq = rid.rpartition(":")
+    return writer, int(seq) if writer and seq.isascii() and seq.isdigit() else -1
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Move a store of clusterio 0.8 or before, whose ``requests`` are ids by index, to writers and their numbers."""
+    if "id" not in {column for _, column, *_ in conn.execute("PRAGMA table_info(requests)")}:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        rows = [request(rid) for (rid,) in conn.execute("SELECT id FROM requests")]
+        conn.execute("DROP TABLE requests")
+        for statement in SCHEMA.split(";"):  # not executescript, which would commit
+            conn.execute(statement)
+        conn.executemany("INSERT INTO requests VALUES (?, ?)", [(w, seq) for w, seq in rows if seq >= 0])
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 # While an entry is applied: the node's connection and the entry's time.

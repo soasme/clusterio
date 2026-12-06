@@ -280,7 +280,7 @@ def test_messages_to_a_peer_that_is_down_are_bounded_in_bytes(monkeypatch: pytes
 )
 def test_every_node_skips_a_malformed_entry_alike(text: str) -> None:
     store = Store(":memory:")
-    good = '{"id": "r", "now": 1, "op": ["dict_set", "d", "k", 1]}'
+    good = '{"id": "r:0", "now": 1, "op": ["dict_set", "d", "k", 1]}'
     results = store.apply(1, [text, good])
     assert results[0].error is not None and results[0].error[1] == "ValueError"
     assert results[1].error is None and store.conn.execute("SELECT count(*) FROM dicts").fetchone()[0] == 1

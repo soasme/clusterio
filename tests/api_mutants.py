@@ -86,9 +86,27 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         API + FAILURE,
     ),
     "a retried write is applied twice": (
+        "protocols.py",
+        "    return seq < floor or applied\n",
+        "    return seq < floor\n",
+        STORE,
+    ),
+    "a write a node forgot is applied again": (
+        "protocols.py",
+        "    return seq < floor or applied\n",
+        "    return applied\n",
+        STORE,
+    ),
+    "a writer's floor passes a write it waits for": (
+        "cluster.py",
+        "            low = min(self._writes)\n",
+        "            low = seq\n",
+        STORE,
+    ),
+    "a writer's floor goes back": (
         "store.py",
-        'if self.conn.execute("SELECT 1 FROM requests WHERE id = ?", (rid,)).fetchone():',
-        "if False:",
+        '            floor = max(floor, entry.get("low", 0))\n',
+        '            floor = entry.get("low", 0)\n',
         STORE,
     ),
     "time goes back with a slow clock": (

@@ -729,3 +729,96 @@ class ScheduleSpec(Protocol):
             )
         ),
     ]: ...
+
+
+# Writes: a node numbers its writes, from 0 at each start, and sends the leader copies of each until it hears it
+# applied, or gives up. Copies arrive late, twice or never, and each that arrives is appended. Each says, as ``low``,
+# the lowest number its writer waited for as it wrote it: below that, the writer had heard every write applied, or
+# given up on it. Every node keeps, for each writer, a floor, the highest ``low`` applied, and the numbers applied at or
+# above it, and applies a copy only if it is neither below the floor nor applied: each write once, however late its
+# copies come, in rows as few as the writes in flight.
+
+
+def stale(seq: int, floor: int, applied: bool) -> bool:
+    """Whether a copy of write ``seq`` is not applied: it is below its writer's floor, or applied already."""
+    return seq < floor or applied
+
+
+Copy = tuple[int, ...]  # a copy of a write on its way: (its number, its low)
+
+
+# One writer, of ``writes`` writes. It: ``issued`` writes so far, ``waiting`` for those it has not heard of or given up
+# on. The network: ``copies``, each of which may be taken any number of times, or never. Each node: the ``floor`` and
+# the numbers applied at or above it, ``rows``. Ghost ``count``: how many times each write was applied.
+
+
+@spec(
+    init=Init(
+        lambda s: (
+            s.issued == 0
+            and s.waiting == frozenset()
+            and s.copies == ()
+            and s.floor == 0
+            and s.rows == frozenset()
+            and s.count == {w: 0 for w in range(s.writes)}
+        )
+    ),
+    # Each write is applied at most once, however late or often its copies come.
+    applied_at_most_once=Invariant(lambda s: all(s.count[w] <= 1 for w in range(s.writes))),
+    # No write its writer waits for is below the floor, where its copies would be turned away unapplied.
+    waiting_above_the_floor=Invariant(lambda s: all(w >= s.floor for w in s.waiting)),
+    # A row for each write applied at or above the floor, and none else: as few as the writes in flight.
+    rows_above_the_floor=Invariant(
+        lambda s: all((w in s.rows) == (w >= s.floor and s.count[w] == 1) for w in range(s.writes))
+    ),
+)
+class WriteSpec(Protocol):
+    writes: Constant[int]
+    issued: State[int]
+    waiting: State[frozenset[int]]
+    copies: State[tuple[Copy, ...]]
+    floor: State[int]
+    rows: State[frozenset[int]]
+    count: Ghost[dict[int, int]]
+
+    def write(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.issued < s.writes),
+        Action(
+            lambda s: (
+                prime(s.issued) == s.issued + 1
+                and prime(s.waiting) == s.waiting | {s.issued}
+                and prime(s.copies) == (*s.copies, (s.issued, min(s.waiting | {s.issued})))
+            )
+        ),
+    ]: ...
+
+    def give_up(
+        self, w: int
+    ) -> Annotated[
+        None,
+        # Heard applied, or timed out: it waits no more, and its copies may still come.
+        Requires(lambda s, w: w in s.waiting),
+        Action(lambda s, w: prime(s.waiting) == s.waiting - {w}),
+    ]: ...
+
+    def apply(
+        self, k: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, k: 0 <= k < len(s.copies)),
+        Action(
+            lambda s, k: (
+                (prime(s.count) == s.count and prime(s.floor) == s.floor and prime(s.rows) == s.rows)
+                if stale(s.copies[k][0], s.floor, s.copies[k][0] in s.rows)
+                else (
+                    prime(s.count) == {**s.count, s.copies[k][0]: s.count[s.copies[k][0]] + 1}
+                    and prime(s.floor) == max(s.floor, s.copies[k][1])
+                    and prime(s.rows)
+                    == frozenset(w for w in s.rows | {s.copies[k][0]} if w >= max(s.floor, s.copies[k][1]))
+                )
+            )
+        ),
+    ]: ...

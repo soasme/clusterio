@@ -207,9 +207,9 @@ def test_an_entry_with_bad_file_data_raises_alike() -> None:
     results = s.apply(
         1,
         [
-            '{"id": "a", "now": 1, "op": ["file_write", "f", "not base64!", false]}',
-            '{"id": "b", "now": 1, "op": ["file_write", "/abs", "", false]}',
-            '{"id": "c", "now": 1, "op": ["file_write", "g", "eA==", false]}',
+            '{"id": "w:0", "now": 1, "op": ["file_write", "f", "not base64!", false]}',
+            '{"id": "w:1", "now": 1, "op": ["file_write", "/abs", "", false]}',
+            '{"id": "w:2", "now": 1, "op": ["file_write", "g", "eA==", false]}',
         ],
     )
     assert [r.error and r.error[1] for r in results] == ["Error", "ValueError", None]

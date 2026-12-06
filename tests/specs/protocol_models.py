@@ -5,7 +5,7 @@ Each is small enough for CI: seconds, not minutes.
 
 from temporal_typing import Model
 
-from clusterio.protocols import ConditionSpec, LeaseSpec, ScheduleSpec, TaskSpec
+from clusterio.protocols import ConditionSpec, LeaseSpec, ScheduleSpec, TaskSpec, WriteSpec
 
 # An executor: two workers, two tasks, leases of two ticks, over five ticks. Workers die, come back and pause (a
 # worker whose steps do not come); the submitter dies; leases lapse while their holder still runs.
@@ -65,3 +65,6 @@ jobs = Model(
     state_constraint=lambda s: s.now <= 5,
     check_deadlock=False,
 )
+
+# A writer of four writes, whose copies come late, twice or never, while it waits and gives up in any order.
+writes = Model(WriteSpec, constants={"writes": 4}, domains={int: range(0, 4)}, check_deadlock=False)

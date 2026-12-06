@@ -454,6 +454,7 @@ def test_clusterio_run_finds_the_apps_transactions_before_the_node_applies_them(
         db.execute("UPDATE meta SET value = ? WHERE key = 'applied'", (index - 1,))
         db.execute("DELETE FROM dicts")
         db.execute("DELETE FROM requests")
+        db.execute("DELETE FROM writers")
     assert run() == "1"  # applied again as it started, with the app's code
 
 

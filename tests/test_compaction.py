@@ -103,7 +103,7 @@ def test_a_snapshot_wakes_whoever_waits_on_the_data_it_brings(
 def entry(k: int) -> str:
     from clusterio.store import dumps
 
-    return dumps({"id": f"r{k}", "now": float(k), "op": ["dict_set", "d", str(k), k]})
+    return dumps({"id": f"r:{k}", "now": float(k), "op": ["dict_set", "d", str(k), k]})
 
 
 def compacted_leader_and_empty_follower(monkeypatch: pytest.MonkeyPatch) -> tuple[replica.Replica, replica.Replica]:
@@ -173,7 +173,9 @@ def test_a_snapshot_goes_in_acknowledged_chunks_and_brings_the_state(monkeypatch
     assert (b.base_index, b.applied, b.commit_index) == (20, 20, 20)
     assert dict_items(b.store.conn, "d") == dict_items(a.store.conn, "d")
     assert b.store.meta("now") == a.store.meta("now") == 20.0  # the clock, so leases lapse alike
-    requests = "SELECT * FROM requests ORDER BY id"  # and the request ids, so a retried write is applied once
+    requests = (
+        "SELECT * FROM requests ORDER BY writer, seq"  # and the writes applied, so a retried write is applied once
+    )
     assert b.store.conn.execute(requests).fetchall() == a.store.conn.execute(requests).fetchall() != []
     deliver(a, b, out)
     assert a.node.match_index["b"] == a.last_index and b.last_index == a.last_index
@@ -247,7 +249,7 @@ def test_a_snapshot_with_other_tables_is_refused(tmp_path: Path, change: str) ->
         return json.dumps({"id": rid, "now": 1, "op": list(op)})
 
     source = Store(str(tmp_path / "source.db"))
-    source.write_log(1, [(1, entry("s1", "dict_set", "d", "k", "theirs")), (1, entry("s2", "list_extend", "l", [1]))])
+    source.write_log(1, [(1, entry("s:1", "dict_set", "d", "k", "theirs")), (1, entry("s:2", "list_extend", "l", [1]))])
     source.apply(1, [v for _, v in source.entries()])
     path = str(tmp_path / "snap.db")
     assert source.export_snapshot(path) == (2, 1)
@@ -266,9 +268,9 @@ def test_a_snapshot_with_other_tables_is_refused(tmp_path: Path, change: str) ->
 
     target = Store(str(tmp_path / "target.db"))
     target.save_vote(1, None)
-    target.write_log(1, [(1, entry("t1", "dict_set", "d", "k", "mine")), (1, entry("t2", "list_extend", "l", [9]))])
+    target.write_log(1, [(1, entry("t:1", "dict_set", "d", "k", "mine")), (1, entry("t:2", "list_extend", "l", [9]))])
     target.apply(1, [v for _, v in target.entries()])
-    tables = ("dicts", "lists", "files", "requests", "meta", "log")
+    tables = ("dicts", "lists", "files", "writers", "requests", "meta", "log")
 
     def everything() -> list[object]:
         return [target.conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in tables]  # noqa: S608
@@ -292,7 +294,7 @@ def test_a_snapshot_is_read_for_its_point_and_configuration_or_refused(tmp_path:
 
     s = Store(str(tmp_path / "s.db"))
     s.save_vote(1, None)
-    s.write_log(1, [(1, json.dumps({"id": f"r{k}", "now": 1, "op": ["list_extend", "l", [k]]})) for k in range(3)])
+    s.write_log(1, [(1, json.dumps({"id": f"r:{k}", "now": 1, "op": ["list_extend", "l", [k]]})) for k in range(3)])
     s.apply(1, [v for _, v in s.entries()])
     s.compact(3, 1)
     at_its_base = str(tmp_path / "base.db")
