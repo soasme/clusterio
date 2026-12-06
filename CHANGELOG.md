@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+* Stop the orphan test's submitter only once the worker's node has its tasks, and drop a debug print
+* Keep the orphan test's worker busy until the test frees it, not for at most 30 seconds
+* Remove the Helm chart: clusterio is a library first
+* Leave out of the changelog a commit reverted before the release, and its revert
+* Add retries to clusterio.executor: a task whose node dies runs again, and only its latest run records its outcome
+
 ## 0.6.0
 
 * Model-check the leases, conditions and tasks above Raft with Tanny, on CI
