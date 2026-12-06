@@ -1,11 +1,11 @@
-"""The protocols clusterio builds on its log, with their specifications: leases, conditions and tasks.
+"""The protocols clusterio builds on its log, with their specifications: leases, conditions, tasks and jobs.
 
 A lock's lease, a condition's waiters and an executor's tasks are records
 that transactions change, each transaction one entry that every node applies
 alike, at the time the entry carries, which never goes back. The functions
 at the top make each protocol's decisions; ``coordination`` and ``futures``
 make them with these, and so do the specifications below, ``LeaseSpec``,
-``ConditionSpec`` and ``TaskSpec``, which Tanny checks
+``ConditionSpec``, ``TaskSpec`` and ``ScheduleSpec``, which Tanny checks
 (``tests/specs/protocol_models.py``). Raft itself is ``clusterio.raft``'s.
 
 The specifications model the records alone, with time as a count that steps
@@ -594,6 +594,138 @@ class ConditionSpec(Protocol):
                 == s.lost
                 + min(lapsed_count(s.woken, s.now), live_count(s.waiting, s.now))
                 - handed_on(lapsed_count(s.woken, s.now), live_count(s.waiting, s.now))
+            )
+        ),
+    ]: ...
+
+
+# Jobs on a schedule: each job's record names the node that runs it and when it is next due. A node reads its own
+# copy, which lags the record, decides a run is due, and claims it in the log: the claim takes the run only if the
+# record still names the node and still holds that due time, so of the nodes that believe a run theirs, one takes
+# it, once. It sets the job next due at a later time, or removes it if it never is again.
+
+
+def may_claim(node: int, due: int, mine: int, believed_due: int, ends: bool, following: int) -> bool:
+    """Whether node ``mine``, which believes the job due at ``believed_due``, takes that run: the record names it and
+    holds that time still, and the job is next due later, or never (``ends``), so no time comes round again."""
+    return node == mine and due == believed_due and (ends or following > believed_due)
+
+
+# ``nodes`` nodes and ``jobs`` jobs. The record: ``node`` and ``due`` of each job, due 0 once it is gone. Each node's
+# copy: ``sees_node`` and ``sees_due``, of each job, as it last read them. The leader gives a job to any node at any
+# time, as it may judge a node dead that is not. Ghost ``ran`` holds the due times of each job's runs, in order of
+# their claims, and ``runner`` the node of each job's last run.
+
+
+@spec(
+    init=Init(
+        lambda s: (
+            s.now == 0
+            and s.node == {j: 1 for j in ids(s.jobs)}
+            and s.due == {j: 1 for j in ids(s.jobs)}
+            and s.sees_node == {i: {j: 1 for j in ids(s.jobs)} for i in ids(s.nodes)}
+            and s.sees_due == {i: {j: 1 for j in ids(s.jobs)} for i in ids(s.nodes)}
+            and s.ran == {j: () for j in ids(s.jobs)}
+            and s.runner == {j: 0 for j in ids(s.jobs)}
+        )
+    ),
+    # Each due time of a job runs at most once, and the runs come in the order of their times.
+    each_run_once=Invariant(
+        lambda s: all(s.ran[j][k] < s.ran[j][k + 1] for j in ids(s.jobs) for k in range(len(s.ran[j]) - 1))
+    ),
+    # No run comes before its time.
+    never_early=Invariant(lambda s: all(t <= s.now for j in ids(s.jobs) for t in s.ran[j])),
+    # A run is taken by the node the record names, whatever any node believes.
+    run_by_its_node=ActionInvariant(
+        lambda s: all(
+            implies(len(prime(s.ran[j])) > len(s.ran[j]), prime(s.runner[j]) == s.node[j]) for j in ids(s.jobs)
+        )
+    ),
+    # A job is due later and later, until it is gone, for good.
+    due_only_grows=ActionInvariant(
+        lambda s: all(
+            (s.due[j] == 0 and prime(s.due[j]) == 0)
+            or (s.due[j] != 0 and (prime(s.due[j]) >= s.due[j] or prime(s.due[j]) == 0))
+            for j in ids(s.jobs)
+        )
+    ),
+)
+class ScheduleSpec(Protocol):
+    nodes: Constant[int]
+    jobs: Constant[int]
+    now: State[int]
+    node: State[dict[int, int]]
+    due: State[dict[int, int]]
+    sees_node: State[dict[int, dict[int, int]]]
+    sees_due: State[dict[int, dict[int, int]]]
+    ran: Ghost[dict[int, tuple[int, ...]]]
+    runner: Ghost[dict[int, int]]
+
+    def tick(self) -> Annotated[None, Action(lambda s: prime(s.now) == s.now + 1)]: ...
+
+    def give(
+        self, j: int, i: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, j, i: j in ids(s.jobs) and i in ids(s.nodes) and s.due[j] != 0),
+        Action(lambda s, j, i: prime(s.node) == {**s.node, j: i}),
+    ]: ...
+
+    def read(
+        self, i: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, i: i in ids(s.nodes)),
+        Action(
+            lambda s, i: (
+                prime(s.sees_node) == {**s.sees_node, i: dict(s.node)}
+                and prime(s.sees_due) == {**s.sees_due, i: dict(s.due)}
+            )
+        ),
+    ]: ...
+
+    def remove(
+        self, j: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, j: j in ids(s.jobs) and s.due[j] != 0),
+        Action(lambda s, j: prime(s.due) == {**s.due, j: 0}),
+    ]: ...
+
+    def claim(
+        self, i: int, j: int, following: int
+    ) -> Annotated[
+        None,
+        # Node i believes the job its own and due: it computes the next time, on its own clock, and claims.
+        Requires(
+            lambda s, i, j, following: (
+                i in ids(s.nodes)
+                and j in ids(s.jobs)
+                and s.sees_node[i][j] == i
+                and s.sees_due[i][j] != 0
+                and s.sees_due[i][j] <= s.now
+            )
+        ),
+        Action(
+            lambda s, i, j, following: (
+                prime(s.due)
+                == (
+                    {**s.due, j: following}
+                    if may_claim(s.node[j], s.due[j], i, s.sees_due[i][j], following == 0, following)
+                    else s.due
+                )
+                and prime(s.ran)
+                == (
+                    {**s.ran, j: (*s.ran[j], s.sees_due[i][j])}
+                    if may_claim(s.node[j], s.due[j], i, s.sees_due[i][j], following == 0, following)
+                    else s.ran
+                )
+                and prime(s.runner)
+                == (
+                    {**s.runner, j: i}
+                    if may_claim(s.node[j], s.due[j], i, s.sees_due[i][j], following == 0, following)
+                    else s.runner
+                )
             )
         ),
     ]: ...

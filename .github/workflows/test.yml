@@ -41,6 +41,7 @@ jobs:
           - tests/specs/protocol_models.py::lock
           - tests/specs/protocol_models.py::semaphore
           - tests/specs/protocol_models.py::condition
+          - tests/specs/protocol_models.py::jobs
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

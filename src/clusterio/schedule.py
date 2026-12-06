@@ -42,6 +42,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import protocols
 from .coordination import _now, _state
 from .data import Dict, Getter, Transaction
 
@@ -149,7 +150,9 @@ def _claim(job_id: str, node: str, due: float, following: float | None) -> bool:
     ``following``, or never. Every node applies claims in log order, so at most one takes each run."""
     jobs = _state(JOBS)
     job = jobs.get(job_id)
-    if job is None or job["node"] != node or job["next"] != due:
+    if job is None:
+        return False
+    if not protocols.may_claim(job["node"], job["next"], node, due, following is None, following or 0):  # ty: ignore[invalid-argument-type]
         return False
     if following is None:
         del jobs[job_id]

@@ -276,4 +276,5 @@ def test_a_run_is_claimed_once_by_the_node_given_the_job_and_only_when_due_then(
     assert not jobs._take("j", "a", due, due + 3600)  # the same run, again: once
     state = one.dict("clusterio.jobs")["j"]
     assert state["next"] == due + 3600 and state["runs"] == 1
+    assert not jobs._take("j", "a", due + 3600, due + 3600)  # next due at the same time: it would come round again
     assert jobs._take("j", "a", due + 3600, None) and jobs.get_job("j") is None  # due never again: gone

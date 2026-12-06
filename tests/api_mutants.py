@@ -47,18 +47,6 @@ TESTING = ["tests/test_testing.py"]
 SQLITE = ["tests/test_sqlite3.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
-    "a node claims a run of another's job": (
-        "schedule.py",
-        'if job is None or job["node"] != node or job["next"] != due:',
-        'if job is None or job["next"] != due:',
-        SCHEDULE,
-    ),
-    "a run is claimed twice": (
-        "schedule.py",
-        'if job is None or job["node"] != node or job["next"] != due:',
-        'if job is None or job["node"] != node:',
-        SCHEDULE,
-    ),
     "the leader leaves a job on a node that stopped": (
         "schedule.py",
         'alive = {self.cluster.node} | {p for p, s in status["heard"].items() if s < DEAD_AFTER and p in members}',
@@ -454,6 +442,24 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "            cluster_module._using = previous\n",
         "            pass\n",
         TESTING,
+    ),
+    "a node takes a run of a job given to another": (
+        "protocols.py",
+        "    return node == mine and due == believed_due and (ends or following > believed_due)\n",
+        "    return due == believed_due and (ends or following > believed_due)\n",
+        SCHEDULE,
+    ),
+    "a run is taken twice": (
+        "protocols.py",
+        "    return node == mine and due == believed_due and (ends or following > believed_due)\n",
+        "    return node == mine and (ends or following > believed_due)\n",
+        SCHEDULE,
+    ),
+    "a job's next run comes round again": (
+        "protocols.py",
+        "    return node == mine and due == believed_due and (ends or following > believed_due)\n",
+        "    return node == mine and due == believed_due\n",
+        SCHEDULE,
     ),
     "a task claimed stays pending": (
         "futures.py",
