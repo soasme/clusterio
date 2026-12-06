@@ -43,6 +43,7 @@ jobs:
           - tests/specs/protocol_models.py::condition
           - tests/specs/protocol_models.py::jobs
           - tests/specs/protocol_models.py::writes
+          - tests/specs/protocol_models.py::snapshots
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

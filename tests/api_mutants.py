@@ -358,16 +358,28 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "node.compact(max(node.base_index, node.commit_index - COMPACT_KEEP))",
         COMPACTION,
     ),
-    "a repeated first chunk starts the transfer again": (
-        "replica.py",
-        'if m["offset"] == 0 and not same:',
-        'if m["offset"] == 0:',
+    "a repeated first chunk is taken again": (
+        "protocols.py",
+        "    if not same:\n        return 0 if offset == 0 else -1\n",
+        "    if not same or offset == 0:\n        return 0 if offset == 0 else -1\n",
         COMPACTION,
     ),
     "a chunk is taken wherever it falls": (
+        "protocols.py",
+        "    return offset if offset == received else -1\n",
+        "    return offset\n",
+        COMPACTION,
+    ),
+    "a chunk of another file is taken": (
+        "protocols.py",
+        "        return 0 if offset == 0 else -1\n",
+        "        return offset\n",
+        COMPACTION,
+    ),
+    "a follower splices two files of the same index and size": (
         "replica.py",
-        '        if m["offset"] != incoming.received:',
-        "        if False:",
+        "incoming.name, incoming.size) == key",
+        "incoming.name, incoming.size) == (*key[:4], incoming.name, key[5])",
         COMPACTION,
     ),
     "a lost chunk is never sent again": (

@@ -1,12 +1,16 @@
-"""The protocols clusterio builds on its log, with their specifications: leases, conditions, tasks and jobs.
+"""The protocols clusterio builds on Raft, with their specifications: writes, snapshots, leases, conditions, tasks
+and jobs.
 
-A lock's lease, a condition's waiters and an executor's tasks are records
-that transactions change, each transaction one entry that every node applies
-alike, at the time the entry carries, which never goes back. The functions
-at the top make each protocol's decisions; ``coordination`` and ``futures``
-make them with these, and so do the specifications below, ``LeaseSpec``,
-``ConditionSpec``, ``TaskSpec`` and ``ScheduleSpec``, which Tanny checks
-(``tests/specs/protocol_models.py``). Raft itself is ``clusterio.raft``'s.
+A write sent again is applied once, and a snapshot goes to a follower whole.
+Above them, a lock's lease, a condition's waiters, an executor's tasks and a
+job's runs are records that transactions change, each transaction one entry
+that every node applies alike, at the time the entry carries, which never
+goes back. The functions at the top of each part make its decisions;
+``store``, ``replica``, ``coordination``, ``futures`` and ``schedule`` make
+them with these, and so do the specifications, ``WriteSpec``,
+``SnapshotSpec``, ``LeaseSpec``, ``ConditionSpec``, ``TaskSpec`` and
+``ScheduleSpec``, which Tanny checks (``tests/specs/protocol_models.py``).
+Raft itself is ``clusterio.raft``'s.
 
 The specifications model the records alone, with time as a count that steps
 forward: what a node believes, and when it acts, is any order of the steps,
@@ -821,4 +825,118 @@ class WriteSpec(Protocol):
                 )
             )
         ),
+    ]: ...
+
+
+# Snapshots, sent in chunks: a leader sends a follower a file from an offset, and the follower appends a chunk only at
+# the end of what it has, answering how much it has; the leader goes on from there. Chunks and answers come late,
+# twice or never, and a leader may drop a transfer and start another, of another file. Two files may be of the same
+# index and size and still differ, so a file goes by a name of its own: a chunk of another name is never appended.
+
+
+def chunk_at(offset: int, received: int, same: bool) -> int:
+    """Where a chunk at ``offset`` goes in the file a follower receives, ``received`` bytes of it so far, if it is of
+    that file (``same``); a chunk at 0 of another starts that one. -1: nowhere, and the follower says what it has."""
+    if not same:
+        return 0 if offset == 0 else -1
+    return offset if offset == received else -1
+
+
+Chunk = tuple[int, ...]  # (file, offset), and an answer (file, received)
+
+
+# Files 1 .. ``files``, each of ``size`` chunks. The leader: ``sending``, 0 for none, from ``offset``. The follower:
+# ``incoming``, 0 for none, and ``got``, the chunks it has, in order, each (file, offset). Ghost ``installed``: the last
+# file it installed, as ``got`` was then.
+
+
+@spec(
+    init=Init(
+        lambda s: (
+            s.sending == 0
+            and s.offset == 0
+            and s.chunks == frozenset()
+            and s.acks == frozenset()
+            and s.incoming == 0
+            and s.got == ()
+            and s.installed == ()
+        )
+    ),
+    # What a follower has of a file is that file, chunk for chunk, each in its place: never two spliced.
+    one_file_received=Invariant(lambda s: all(s.got[k] == (s.incoming, k) for k in range(len(s.got)))),
+    # A follower installs a whole file, and only one.
+    one_whole_file_installed=Invariant(
+        lambda s: (
+            s.installed == ()
+            or (len(s.installed) == s.size and all(s.installed[k] == (s.installed[0][0], k) for k in range(s.size)))
+        )
+    ),
+)
+class SnapshotSpec(Protocol):
+    files: Constant[int]
+    size: Constant[int]
+    sending: State[int]
+    offset: State[int]
+    chunks: State[frozenset[Chunk]]
+    acks: State[frozenset[Chunk]]
+    incoming: State[int]
+    got: State[tuple[Chunk, ...]]
+    installed: Ghost[tuple[Chunk, ...]]
+
+    def start(
+        self, f: int
+    ) -> Annotated[
+        None,
+        # A new transfer, of a file made anew, dropping the one under way.
+        Requires(lambda s, f: 1 <= f <= s.files and f != s.sending),
+        Action(lambda s, f: prime(s.sending) == f and prime(s.offset) == 0),
+    ]: ...
+
+    def send(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.sending != 0 and s.offset < s.size),
+        Action(lambda s: prime(s.chunks) == s.chunks | {(s.sending, s.offset)}),
+    ]: ...
+
+    def receive_chunk(
+        self, f: int, o: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, f, o: (f, o) in s.chunks),
+        Action(
+            lambda s, f, o: (
+                (
+                    prime(s.acks) == s.acks | {(f, len(s.got) if s.incoming == f else 0)}
+                    and prime(s.incoming) == s.incoming
+                    and prime(s.got) == s.got
+                    and prime(s.installed) == s.installed
+                )
+                if chunk_at(o, len(s.got), s.incoming == f) == -1
+                else (
+                    (
+                        prime(s.installed) == (*(s.got if s.incoming == f else ()), (f, o))
+                        and prime(s.incoming) == 0
+                        and prime(s.got) == ()
+                        and prime(s.acks) == s.acks | {(f, s.size)}
+                    )
+                    if chunk_at(o, len(s.got), s.incoming == f) + 1 == s.size
+                    else (
+                        prime(s.incoming) == f
+                        and prime(s.got) == (*(s.got if s.incoming == f else ()), (f, o))
+                        and prime(s.installed) == s.installed
+                        and prime(s.acks) == s.acks | {(f, chunk_at(o, len(s.got), s.incoming == f) + 1)}
+                    )
+                )
+            )
+        ),
+    ]: ...
+
+    def receive_ack(
+        self, f: int, r: int
+    ) -> Annotated[
+        None,
+        Requires(lambda s, f, r: (f, r) in s.acks and f == s.sending),
+        Action(lambda s, f, r: prime(s.offset) == min(r, s.size)),
     ]: ...

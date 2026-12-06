@@ -9,6 +9,7 @@ loss, repetition, reordering and crashes, against Raft's safety properties.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_cluster import Nodes, eventually
@@ -197,6 +198,31 @@ def test_a_lost_or_repeated_chunk_is_sent_again_from_where_the_follower_is(monke
     [resent] = a.heartbeat()
     assert resent == {**lost}
     assert b.receive(resent)[0]["received"] == lost["offset"] + 1024
+
+
+def test_a_follower_never_splices_two_snapshots_of_the_same_index_and_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The leader drops a transfer and starts another, of a file made anew: same index, same size, other bytes."""
+    a, b = compacted_leader_and_empty_follower(monkeypatch)
+    installed: list[bytes] = []
+    install = b.store.install_snapshot
+
+    def record(path: str, *rest: Any) -> None:
+        installed.append(Path(path).read_bytes())
+        install(path, *rest)
+
+    monkeypatch.setattr(b.store, "install_snapshot", record)
+    [chunk] = chunks_of(a)
+    while chunk["offset"] < 10 * 1024:  # b holds ten chunks of one file
+        [chunk] = a.receive(b.receive(chunk)[0])
+    del a.outgoing["b"]
+    a.snapshot = None  # as if dropped, no peer needing it
+    assert a.propose([entry(21)]) is not None  # the log is copied too, uncommitted entries and all
+    assert a.heartbeat() == [] and a.wanted == {"b"}
+    again = a.snapshot_made(a.make_snapshot())
+    assert a.snapshot is not None and (again[0]["index"], again[0]["size"]) == (chunk["index"], chunk["size"])
+    sent = Path(a.snapshot.path).read_bytes()
+    deliver(a, b, again)
+    assert installed == [sent]
 
 
 def test_a_follower_restarted_mid_transfer_gets_the_snapshot_from_its_start(monkeypatch: pytest.MonkeyPatch) -> None:
