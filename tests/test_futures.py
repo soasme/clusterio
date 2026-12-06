@@ -161,10 +161,6 @@ def hold() -> str:
 ORPHANS: list[str] = []  # its own, as a worker of another test may still be running add()
 
 
-def lead_probe(nodes):
-    return [n for n, c in nodes.nodes.items() if c.status()["role"] == "leader"]
-
-
 def orphan() -> None:
     ORPHANS.append(threading.current_thread().name)
 
@@ -182,10 +178,12 @@ def test_the_tasks_of_a_submitter_that_died_are_dropped_and_never_run(tmp_path: 
         )
         ORPHANS.clear()
         submitter.submit(orphan)  # waits behind hold: the only worker is busy
-        nodes.stop("a")  # the submitter dies, and stops renewing its lease
         tasks = nodes.nodes["b"].dict("clusterio.tasks:orphans")
+        eventually(
+            lambda: len(tasks) == 2
+        )  # b has it too: below, one task left means one dropped, not one not yet seen
+        nodes.stop("a")  # the submitter dies, and stops renewing its lease
         eventually(lambda: len(tasks) == 1, timeout=10)  # the pending task is dropped; the running one stays
-        print("LEFT", lead_probe(nodes), {k: (v["state"], v.get("fn")) for k, v in tasks.items()})
         HOLD.set()
         eventually(lambda: len(tasks) == 0, timeout=10)  # and goes once it finishes
         assert not ORPHANS
