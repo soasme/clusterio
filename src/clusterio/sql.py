@@ -538,6 +538,8 @@ def run(conn: sqlite3.Connection, reserved: frozenset[str], statements: list[tup
                     raise _outcome(sqlite3.NotSupportedError(policy.refused)) from None
                 if entry.refused is not None:
                     raise _outcome(sqlite3.NotSupportedError(entry.refused)) from None
+                if str(e).startswith("cannot VACUUM"):  # SQLite says so before the authorizer is asked
+                    raise _outcome(sqlite3.NotSupportedError(REFUSED_ACTIONS[sqlite3.SQLITE_ATTACH])) from None
                 if is_fault(e):
                     entry.faults.append(e)
                     raise

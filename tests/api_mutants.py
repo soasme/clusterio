@@ -607,6 +607,18 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "",
         SQLITE,
     ),
+    "foreign keys are not enforced": (
+        "store.py",
+        '        self.conn.execute("PRAGMA foreign_keys = ON")\n',
+        "",
+        SQLITE,
+    ),
+    "VACUUM fails as SQLite's own error": (
+        "sql.py",
+        '                if str(e).startswith("cannot VACUUM"):',
+        "                if False:",
+        SQLITE,
+    ),
     "a write may leave the largest rowid": (
         "sql.py",
         "                _check_rowids(conn, policy.written)\n",

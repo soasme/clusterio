@@ -237,6 +237,9 @@ class Store:
     def __init__(self, path: str):
         self.path = path
         self.conn = connect(path)
+        # clusterio.sqlite3's foreign keys hold, as dqlite has them: the same on every node, as the setting is
+        # the connection's, set here, not a pragma a statement could change on some nodes and not others.
+        self.conn.execute("PRAGMA foreign_keys = ON")
         self._sql = sql.install(self.conn)
 
     def close(self) -> None:
