@@ -233,6 +233,39 @@ def test_a_transport_sends_to_a_member_added_while_it_runs() -> None:
     assert [m.get("n") for m in got] == [2]
 
 
+def test_a_transport_dials_again_once_a_peer_closes_and_finds_it_where_its_address_now_leads() -> None:
+    """As a pod that left and came back at another IP: the old connection, idle, is dropped as it closes."""
+    import asyncio
+
+    from clusterio import net
+
+    pa, p_old, p_new = free_ports(3)
+    got: list[dict] = []
+    a = net.Transport("a", {"a": f"127.0.0.1:{pa}", "d": f"127.0.0.1:{p_old}"}, lambda m: None, "x")
+    old = net.Transport("d", {"d": f"127.0.0.1:{p_old}"}, lambda m: None, "x")
+    new = net.Transport("d", {"d": f"127.0.0.1:{p_new}"}, got.append, "x")
+
+    async def go() -> None:
+        await old.start()
+        await a.start()
+        a.send({"type": "append_entries", "source": "a", "dest": "d", "n": 1})
+        await asyncio.sleep(0.2)
+        a.addresses["d"] = f"127.0.0.1:{p_new}"  # where its name now resolves
+        await old.stop()  # it closes the connection a dialled, which a does not write on meanwhile
+        await new.start()
+        await asyncio.sleep(0.3)
+        a.send({"type": "append_entries", "source": "a", "dest": "d", "n": 2})  # the first since: not lost
+        for _ in range(200):
+            if got:
+                break
+            await asyncio.sleep(0.01)
+        await a.stop()
+        await new.stop()
+
+    asyncio.run(go())
+    assert [m.get("n") for m in got] == [2]
+
+
 def test_a_node_answers_a_member_it_has_no_address_for_where_its_frames_say_it_is() -> None:
     """A node behind the entry that added d hears from d, maybe its leader: its answers must reach d."""
     import asyncio
@@ -468,14 +501,24 @@ def test_a_member_removed_hears_so_from_a_member_once_the_change_commits(tmp_pat
     """It is sent nothing more, so never applies the change: it stands for election, and a member answers."""
     nodes = Nodes(tmp_path)
     try:
-        nodes.leader()
-        c = nodes.nodes["c"]
+        c = nodes.nodes[nodes.follower()]  # a leader that removes itself applies the change: see the next test
         assert c.status()["removed"] is False
-        nodes.nodes["a"].remove_member("c")
-        assert store.removed(nodes.nodes["a"].store.conn) == {"c": nodes.nodes["a"].status()["applied"]}
+        other = next(n for n in nodes.nodes.values() if n is not c)
+        other.remove_member(c.node)
+        assert store.removed(other.store.conn) == {c.node: other.status()["applied"]}
         eventually(lambda: c.status()["removed"], timeout=15)
-        assert "c" in c.status()["members"]  # what its own log holds
-        assert nodes.nodes["a"].status()["removed"] is False
+        assert c.node in c.status()["members"]  # what its own log holds
+        assert other.status()["removed"] is False
+    finally:
+        nodes.close()
+
+
+def test_a_leader_that_removes_itself_knows_it_was_removed(tmp_path: Path) -> None:
+    nodes = Nodes(tmp_path)
+    try:
+        leader = nodes.nodes[nodes.leader()]
+        leader.remove_member(leader.node)
+        assert leader.status()["removed"] is True
     finally:
         nodes.close()
 
