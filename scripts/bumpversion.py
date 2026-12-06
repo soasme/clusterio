@@ -47,13 +47,26 @@ def latest_release_commit(root: Path) -> str | None:
 def changelog_entries(root: Path, release_commit: str | None) -> list[str]:
     revision = f"{release_commit}..HEAD" if release_commit else "HEAD"
     entries = []
-    for subject in run("git", "log", "--format=%s", revision, cwd=root).splitlines():
+    for subject in shipped(run("git", "log", "--format=%s", revision, cwd=root).splitlines()):
         entry = PULL_REQUEST_PATTERN.sub(
             lambda m: f" ([#{m.group(1)}]({REPO_URL}/pull/{m.group(1)}))",
             subject.rstrip("."),
         )
         entries.append(f"* {entry}")
     return entries
+
+
+def shipped(subjects: list[str]) -> list[str]:
+    """The subjects, newest first, without a commit reverted since and without its revert: neither shipped."""
+    kept = list(subjects)
+    for subject in subjects:
+        if subject.startswith('Revert "') and subject.endswith('"') and subject in kept:
+            reverted = subject[len('Revert "') : -1]
+            later = kept.index(subject)
+            if reverted in kept[later + 1 :]:
+                kept.pop(kept.index(reverted, later + 1))
+                kept.remove(subject)
+    return kept
 
 
 def current_version(path: Path) -> re.Match[str]:
