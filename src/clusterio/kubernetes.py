@@ -163,11 +163,9 @@ class Scaler:
         while not self._stop.wait(self.interval):
             try:
                 if self.node.status()["role"] == "leader":
-                    done = self.reconcile()
-                    if done:
-                        log.info("scaler: %s", done)
+                    self.reconcile()
             except Exception:  # the API, or a change not applied in time: the next round tries again
-                log.info("scaler: could not reconcile the members", exc_info=True)
+                log.debug("scaler: could not reconcile the members", exc_info=True)
 
     def reconcile(self) -> str | None:
         """Make one change toward members that are the pods below the replicas: what it did, or None."""
@@ -212,5 +210,4 @@ class Scaler:
                     return False
                 time.sleep(0.5)
         (self.node.data / LEFT).touch()
-        log.info("scaler: %s left the members", self.node.node)
         return True

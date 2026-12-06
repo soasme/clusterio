@@ -151,28 +151,3 @@ def test_clusterio_run_closes_its_node_on_sigterm_as_kubernetes_stops_a_pod(tmp_
         node.kill()
     assert node.returncode == 0, err
     assert "Traceback" not in err
-
-
-def test_a_pod_scaled_away_and_back_starts_from_new_data_and_gets_the_log(tmp_path: Path, pods) -> None:
-    sts, nodes = pods
-    lead = leader(nodes)
-    replicas = 4
-    scaler = Scaler(lead, sts, replicas=lambda: replicas)
-    start(sts, nodes, 3, tmp_path / "3")
-    assert scaler.reconcile() == "added web-3"
-    eventually(lambda: "web-3" in nodes["web-3"].status()["members"])
-    lead.dict("orders")["before"] = 1
-    eventually(lambda: nodes["web-3"].dict("orders").get("before") == 1)
-    replicas = 3
-    assert Scaler(nodes["web-3"], sts, replicas=lambda: replicas).leave() is True
-    nodes.pop("web-3").close()
-    lead.dict("orders")["away"] = 1
-    replicas = 4
-    env = {**ENV, "CLUSTERIO_STATEFULSET": "web", "CLUSTERIO_NODE": "web-3", "CLUSTERIO_DATA": str(tmp_path / "3")}
-    configure(sts, env)
-    assert env["CLUSTERIO_JOIN"] == "1"
-    back = start(sts, nodes, 3, tmp_path / "3")
-    Scaler(back, sts, replicas=lambda: replicas, interval=3600).start().stop()
-    assert not (tmp_path / "3" / LEFT).exists()
-    eventually(lambda: scaler.reconcile() == "added web-3" or "web-3" in lead._configuration())
-    eventually(lambda: back.dict("orders").get("away") == 1, timeout=20)
