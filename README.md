@@ -130,8 +130,6 @@ A running cluster can grow: start a fourth node with `CLUSTERIO_JOIN=1`, then ca
 `clusterio.remove_member("d")`. Followers get the log without counting in a
 majority: `clusterio.add_follower("r", "10.0.0.9:7000")`. See
 [Adding members](https://clusterio.julin.ai/configuration/#adding-members).
-On Kubernetes, the Helm chart in `charts/clusterio` runs a node per pod; see
-[Kubernetes](https://clusterio.julin.ai/kubernetes/).
 
 Or embed a node and choose its configuration in code:
 
