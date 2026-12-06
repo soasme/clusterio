@@ -233,10 +233,10 @@ def test_a_snapshot_that_is_not_one_is_refused_and_changes_nothing(
 
 
 @pytest.mark.parametrize("change", ["other columns", "a value missing"])
-def test_a_snapshot_with_other_tables_is_refused_or_fails_whole(tmp_path: Path, change: str) -> None:
-    """Its tables are there, so it looks like a snapshot. One with other columns, as from another version, is
-    refused before anything changes; one whose rows the store cannot take fails midway, after other tables were
-    replaced, and installing is one transaction: none of it stays."""
+def test_a_snapshot_with_other_tables_is_refused(tmp_path: Path, change: str) -> None:
+    """Its tables are there, so it looks like a snapshot. One whose tables are made otherwise, with other columns
+    or without a constraint the store's have, is refused before anything changes: a snapshot replaces the whole
+    store, and the store would take rows its own tables would not."""
     import json
     import sqlite3
 
@@ -257,7 +257,7 @@ def test_a_snapshot_with_other_tables_is_refused_or_fails_whole(tmp_path: Path, 
         db.execute("DROP TABLE files")
         db.execute("CREATE TABLE files (only_one_column)")
         db.execute("INSERT INTO files VALUES ('x')")
-    else:  # the same columns, but a value the store requires is missing: dicts are replaced before lists fail
+    else:  # the same columns, but without the NOT NULL the store's has
         db.execute("DROP TABLE lists")
         db.execute("CREATE TABLE lists (name TEXT, pos INTEGER, value TEXT, PRIMARY KEY (name, pos)) WITHOUT ROWID")
         db.execute("INSERT INTO lists VALUES ('l', 0, NULL)")
@@ -274,12 +274,9 @@ def test_a_snapshot_with_other_tables_is_refused_or_fails_whole(tmp_path: Path, 
         return [target.conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in tables]  # noqa: S608
 
     before = everything()
-    if change == "other columns":
-        with pytest.raises(ValueError, match="other columns"):
-            store.snapshot_point(path)
-    else:
-        assert store.snapshot_point(path) == (2, 1)
-    with pytest.raises((ValueError, sqlite3.Error)):
+    with pytest.raises(ValueError, match="made otherwise"):
+        store.snapshot_point(path)
+    with pytest.raises(ValueError):
         target.install_snapshot(path, 2, 1, [])
     assert everything() == before
     assert store.dict_get(target.conn, "d", "k") == "mine"

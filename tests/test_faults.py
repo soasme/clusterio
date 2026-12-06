@@ -8,7 +8,9 @@ result go into a history, which is checked afterwards:
 - register: reads, writes and compare-and-sets through the log, and local
   reads after ``sync()``, are linearizable, per key;
 - set: every acknowledged append is in the final list, and no append is in
-  it twice, whether acknowledged, timed out or retried.
+  it twice, whether acknowledged, timed out or retried;
+- SQL: transfers between accounts keep the total, and every node ends with
+  the same database, rowids, random blobs and timestamps included.
 
 Then the network heals, and every node must converge to the same state.
 """
@@ -29,7 +31,7 @@ from linearizable import UNKNOWN, Op, linearizable
 from test_cluster import free_ports
 
 import clusterio
-from clusterio import Cluster, Unavailable, replica
+from clusterio import Cluster, Unavailable, replica, sqlite3
 
 NAMES = ["a", "b", "c"]
 KEYS = ["k0", "k1", "k2"]
@@ -569,3 +571,77 @@ def test_a_set_pops_no_element_twice_under_faults(tmp_path: Path, seed: int) -> 
     assert not set(popped) & left[0], "a popped element is still there"
     lost = added - set(popped) - left[0]
     assert len(lost) <= failed_pops, f"lost {sorted(lost)[:10]}, with only {failed_pops} pops that raised"
+
+
+def sql_database(node: Cluster) -> list[Any]:
+    from test_sqlite3 import database
+
+    return database(node)
+
+
+@pytest.mark.parametrize("seed", range(2))
+@pytest.mark.parametrize("compact", [False, True], ids=["log", "compacting"])
+def test_sql_transfers_keep_the_total_and_every_node_the_same_database_under_faults(
+    tmp_path: Path, seed: int, compact: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compacting(monkeypatch, compact)
+    h = Harness(tmp_path, 500 + seed)
+    accounts = 5
+    schema = (
+        "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INT NOT NULL CHECK (balance >= 0));"
+        "CREATE TABLE transfers (id INTEGER PRIMARY KEY, src INT, dst INT, amount INT,"
+        " token BLOB DEFAULT (randomblob(8)), at TEXT DEFAULT CURRENT_TIMESTAMP, n INT DEFAULT (random()));"
+        "CREATE TABLE seen (x);"  # rowids of its own, which a snapshot must keep
+        + "".join(f"INSERT INTO accounts VALUES ({k}, 100);" for k in range(accounts))
+    )
+    deadline = time.monotonic() + 30
+    while True:
+        node = h.node("a")
+        assert node is not None
+        try:
+            sqlite3.connect(cluster=node).executescript(schema)
+            break
+        except Unavailable:
+            assert time.monotonic() < deadline
+    acknowledged: set[int] = set()
+    lock = threading.Lock()
+    values = itertools.count()
+
+    def op(node: Cluster, rng: random.Random, _: int) -> None:
+        with lock:
+            v = next(values)
+        src, dst = rng.sample(range(accounts), 2)
+        amount = rng.randint(1, 60)
+        db = sqlite3.connect(cluster=node)
+        try:
+            if rng.random() < 0.2:
+                db.execute("INSERT INTO seen VALUES (?)", (v,))
+                db.execute("DELETE FROM seen WHERE x % 3 = 0")
+                return
+            db.executescript(
+                f"UPDATE accounts SET balance = balance - {amount} WHERE id = {src};"
+                f"UPDATE accounts SET balance = balance + {amount} WHERE id = {dst};"
+                f"INSERT INTO transfers (id, src, dst, amount) VALUES ({v}, {src}, {dst}, {amount});"
+            )
+        except (Unavailable, RuntimeError, sqlite3.IntegrityError):  # an overdraft is refused, on every node
+            return
+        with lock:
+            acknowledged.add(v)
+
+    try:
+        run_clients(h, 6.0, op, lambda: len(acknowledged) > 30)
+        converge(h)
+        nodes = [n for n in (h.node(x) for x in NAMES) if n is not None]
+        databases = [sql_database(n) for n in nodes]
+        db = sqlite3.connect(cluster=nodes[0])
+        balances = dict(db.execute("SELECT id, balance FROM accounts").fetchall())
+        transfers = db.execute("SELECT id, src, dst, amount FROM transfers").fetchall()
+    finally:
+        h.close()
+    assert len(acknowledged) > 30
+    assert all(d == databases[0] for d in databases), "the nodes hold different databases"
+    assert sum(balances.values()) == 100 * accounts
+    assert acknowledged <= {t[0] for t in transfers}
+    for k in range(accounts):
+        moved = sum(a for _, s, _, a in transfers if s == k) - sum(a for _, _, d, a in transfers if d == k)
+        assert balances[k] == 100 - moved

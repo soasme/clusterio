@@ -21,6 +21,8 @@ database; writes append to the log and wait until it is applied.
 | `clusterio.replica` | A node with its disk and its clock: stores what the node decides, then sends what it says |
 | `clusterio.store` | SQLite: the term, vote and log, and the tables the log is applied to |
 | `clusterio.data` | `Dict`, `List`, files, `Transaction` and `Lock`: what user code sees |
+| `clusterio.sqlite3` | The SQL database user code sees, as the `sqlite3` module's |
+| `clusterio.sql` | What makes SQL compute the same on every node: the authorizer, and `random()` and the clock drawn from the entry |
 | `clusterio.net` | Length-prefixed JSON frames over TCP |
 | `clusterio.cluster` | `Cluster`: runs the node and the network in a background thread |
 | `clusterio.cli` | `clusterio run` |
@@ -51,6 +53,22 @@ savepoint undoes its writes if it raises. A context variable tells `Dict`,
 `List` and files whether they run inside an entry (read and write the
 database directly) or outside (read the local copy, write through the log).
 
+## A SQL statement
+
+A statement of `clusterio.sqlite3` first runs on a read connection under
+an authorizer that stops it, before it runs, if it would write. One that
+only reads is done there. One that writes becomes an entry holding its
+text and its parameters, and each node runs it on the connection that
+applies the log, in a savepoint, under an authorizer that refuses what is
+one node's own: transactions, ATTACH, temporary objects, most pragmas and
+clusterio's own tables. On that connection `random()`, `randomblob()`, the
+time functions and the functions of the connection or the build are
+replaced: the first draw from the entry's index, the time functions read
+the entry's time, the last refuse. An error SQLite gives the statement is
+its outcome on every node; an error of the node's own, such as a full
+disk, stops the node from applying the log, even if a transaction caught
+it.
+
 ## Threads
 
 The node and the network run on an `asyncio` event loop in a background
@@ -76,8 +94,10 @@ only. On top of the paper:
   effects are in its tables. A follower that needs a dropped entry gets the
   leader's database instead, copied as of one applied index on a thread of
   its own, and sent in chunks of 1 MiB, each acknowledged. The follower
-  replaces its tables with it in one transaction, keeping the entries of
-  its log after the snapshot's last if they agree with it (Figure 13).
+  writes its own vote and the entries of its log after the snapshot's
+  last, if they agree with it (Figure 13), into the file, then copies the
+  file over its store, page by page, in one transaction: the tables of
+  `clusterio.sqlite3` come whole, rowids and all.
 - members are added one at a time (Ongaro's dissertation, §4.1): a
   configuration is a log entry naming every member and its address, and each
   node uses the newest in its log, committed or not. A leader appends one

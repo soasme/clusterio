@@ -48,6 +48,7 @@ imports `clusterio` is a node.
 | `clusterio.open(path, mode="r", encoding=None)` | A shared file |
 | `clusterio.listdir(path="")`, `clusterio.remove(path)` | As `os.listdir` and `os.remove` |
 | `@clusterio.transaction` | Run a function atomically on every node |
+| `clusterio.sqlite3.connect()` | As `sqlite3.connect`: a SQL database every node shares |
 | `clusterio.lock(name, ttl=10)` | A lock with a lease, used as `threading.Lock` |
 | `clusterio.now()` | The time; in a transaction, the same on every node |
 | `clusterio.Cluster(node, peers, data)` | The node behind all of these, for use as a library |
@@ -55,7 +56,7 @@ imports `clusterio` is a node.
 ## Where next
 
 - [Quick start](quickstart.md): from one script to three nodes in five minutes.
-- [Shared data](data.md), [Transactions](transactions.md) and [Coordination](coordination.md): the guide.
+- [Shared data](data.md), [Transactions](transactions.md), [SQL](sql.md) and [Coordination](coordination.md): the guide.
 - [Examples](examples.md): a key-value server, a work queue and a cron scheduler.
 - [Consistency](consistency.md): what ClusterIO guarantees, and what it does not.
 

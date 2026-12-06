@@ -22,6 +22,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from . import sql
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS log (idx INTEGER PRIMARY KEY, term INTEGER NOT NULL, entry TEXT NOT NULL);
@@ -32,25 +34,27 @@ CREATE TABLE IF NOT EXISTS lists (name TEXT, pos INTEGER, value TEXT NOT NULL, P
 CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
 """
 
-# What a snapshot holds of a store, besides its clock: the state machine and the requests it remembers.
-STATE_TABLES = ("dicts", "lists", "files", "requests")
+
+def _made(conn: sqlite3.Connection) -> dict[str, str]:
+    """The tables and indexes ``SCHEMA`` makes, as ``conn`` holds them: name and the SQL that made it."""
+    names = list(OWN)
+    rows = conn.execute(f"SELECT name, sql FROM sqlite_master WHERE name IN ({','.join('?' * len(names))})", names)
+    return dict(rows.fetchall())
 
 
-def _columns(conn: sqlite3.Connection, table: str) -> list[tuple[str, str]]:
-    return [(name, kind) for _, name, kind, *_ in conn.execute(f"PRAGMA table_info({table})")]
-
-
-def _schema_columns() -> dict[str, list[tuple[str, str]]]:
+def _schema() -> dict[str, str]:
     conn = sqlite3.connect(":memory:")
     try:
         conn.executescript(SCHEMA)
-        return {t: _columns(conn, t) for t in STATE_TABLES}
+        return dict(conn.execute("SELECT name, sql FROM sqlite_master").fetchall())
     finally:
         conn.close()
 
 
-# Each state table's columns, as this version makes them: a snapshot's tables must have the same to replace them.
-STATE_COLUMNS = _schema_columns()
+# clusterio's own tables and indexes, and the SQL that makes each: a snapshot's must be the same to replace them.
+# The tables of clusterio.sqlite3 are beside them, under other names.
+OWN = _schema()
+RESERVED = frozenset(OWN)
 
 
 def snapshot_point(path: str) -> tuple[int, int]:
@@ -60,11 +64,11 @@ def snapshot_point(path: str) -> tuple[int, int]:
     except sqlite3.Error as e:
         raise ValueError(f"{path} is not a snapshot: {e}") from None
     try:
-        tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if not {"meta", "log", *STATE_TABLES} <= tables:
+        made = _made(conn)
+        if made.keys() != OWN.keys():
             raise ValueError(f"{path} is not a snapshot: it lacks tables")
-        if any(_columns(conn, t) != STATE_COLUMNS[t] for t in STATE_TABLES):
-            raise ValueError(f"{path} is not a snapshot: its tables have other columns")
+        if made != OWN:
+            raise ValueError(f"{path} is not a snapshot: its tables are made otherwise than this version makes them")
         meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
         applied, base_index = meta.get("applied", 0), meta.get("base_index", 0)
         if applied == base_index:
@@ -233,9 +237,11 @@ class Store:
     def __init__(self, path: str):
         self.path = path
         self.conn = connect(path)
+        self._sql = sql.install(self.conn)
 
     def close(self) -> None:
         self.conn.close()
+        self._sql.close()
 
     # Raft state.
 
@@ -348,30 +354,27 @@ class Store:
         """
         if snapshot_point(path) != (index, term):
             raise ValueError(f"{path} is not a snapshot of index {index}, term {term}")
-        self.conn.execute("ATTACH DATABASE ? AS snapshot", (path,))
+        # The file becomes the whole store, page for page, with the tables of clusterio.sqlite3 as they are: first
+        # it takes this node's own state, its vote and its log after the snapshot, then it is copied in, at once.
+        meta = dict(self.conn.execute("SELECT key, value FROM meta").fetchall())
+        snapshot = sqlite3.connect(path, isolation_level=None)
         try:
-            with self._tx():
-                for table in STATE_TABLES:
-                    self.conn.execute(f"DELETE FROM main.{table}")  # noqa: S608  # our own table names
-                    self.conn.execute(f"INSERT INTO main.{table} SELECT * FROM snapshot.{table}")  # noqa: S608
-                clock = self.conn.execute("SELECT value FROM snapshot.meta WHERE key = 'now'").fetchone()
-                config = self.conn.execute("SELECT value FROM snapshot.meta WHERE key = 'config'").fetchone()
-                self.conn.executemany(
-                    "INSERT OR REPLACE INTO meta VALUES (?, ?)",
-                    [
-                        ("applied", index),
-                        ("base_index", index),
-                        ("base_term", term),
-                        ("now", clock[0] if clock else 0.0),
-                        *([("config", config[0])] if config else []),
-                    ],
-                )
-                self.conn.execute("DELETE FROM log")
-                self.conn.executemany(
-                    "INSERT INTO log VALUES (?, ?, ?)", [(index + 1 + k, t, e) for k, (t, e) in enumerate(entries)]
-                )
+            clock = snapshot.execute("SELECT value FROM meta WHERE key = 'now'").fetchone()
+            config = snapshot.execute("SELECT value FROM meta WHERE key = 'config'").fetchone()
+            meta.update(applied=index, base_index=index, base_term=term, now=clock[0] if clock else 0.0)
+            if config:
+                meta["config"] = config[0]
+            snapshot.execute("BEGIN IMMEDIATE")
+            snapshot.execute("DELETE FROM meta")
+            snapshot.executemany("INSERT INTO meta VALUES (?, ?)", meta.items())
+            snapshot.execute("DELETE FROM log")
+            snapshot.executemany(
+                "INSERT INTO log VALUES (?, ?, ?)", [(index + 1 + k, t, e) for k, (t, e) in enumerate(entries)]
+            )
+            snapshot.execute("COMMIT")
+            snapshot.backup(self.conn)
         finally:
-            self.conn.execute("DETACH DATABASE snapshot")
+            snapshot.close()
 
     # The state machine.
 
@@ -402,20 +405,30 @@ class Store:
         op, *args = entry["op"]
         self.conn.execute("SAVEPOINT op")
         token = _applying.set((self.conn, clock))
+        statements = sql.Entry(index, clock)
+        sql_token = sql.ENTRY.set(statements)
         try:
             try:
                 _check_args(op, args)
                 value = OPS[op](self.conn, *args)
             except sqlite3.InterfaceError as e:  # an argument SQLite cannot bind: the entry's doing, on every node
                 raise TypeError(f"{op} cannot take its arguments: {e}") from None
-        except (Missing, sqlite3.Error):
-            raise  # Not the entry's outcome but this node's: stop rather than diverge.
+        except (Missing, sqlite3.Error) as e:
+            if isinstance(e, Missing) or statements.faults or not sql.is_outcome(e):
+                raise  # Not the entry's outcome but this node's: stop rather than diverge.
+            self.conn.execute("ROLLBACK TO op")  # what clusterio.sqlite3's SQL gave, the same on every node
+            return Applied(rid, error=describe_error(e))
         except BaseException as e:  # what the entry does, the same on every node: signals reach only the main thread
+            if statements.faults:  # a transaction that caught the node's own error from its SQL
+                raise statements.faults[0] from e
             self.conn.execute("ROLLBACK TO op")
             return Applied(rid, error=describe_error(e))
         finally:
+            sql.ENTRY.reset(sql_token)
             _applying.reset(token)
             self.conn.execute("RELEASE op")
+        if statements.faults:
+            raise statements.faults[0]
         return Applied(rid, value)
 
     @contextmanager
@@ -745,6 +758,24 @@ def members(conn: sqlite3.Connection, config: dict[str, Any]) -> None:
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('config', ?)", (dumps(config),))
 
 
+def sql_execute(conn: sqlite3.Connection, statement: str, parameters: Any) -> sql.Result:
+    """One statement of ``clusterio.sqlite3``, with its parameters as ``sql.encode`` makes them."""
+    one = sql.one(statement)
+    return sql.run(conn, RESERVED, [(one, sql.decode(parameters))] if one is not None else [])
+
+
+def sql_executemany(conn: sqlite3.Connection, statement: str, parameters: list[Any]) -> sql.Result:
+    """One statement, once for each set of parameters, all or none."""
+    one = sql.one(statement)
+    return sql.run(conn, RESERVED, [(one, sql.decode(p)) for p in parameters] if one is not None else [])
+
+
+def sql_executescript(conn: sqlite3.Connection, script: str) -> sql.Result:
+    """The statements of a script, all or none."""
+    sql.run(conn, RESERVED, [(s, []) for s in sql.split(script)])
+    return sql.Result([], None, -1, None)
+
+
 def call(conn: sqlite3.Connection, name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
     """Run a transaction: the function registered as ``module:qualname``. Its result is a JSON value."""
     result = transaction_function(name)(*args, **kwargs)
@@ -820,6 +851,9 @@ OPS: dict[str, Callable[..., Any]] = {
         file_remove,
         noop,
         members,
+        sql_execute,
+        sql_executemany,
+        sql_executescript,
         call,
     )
 }

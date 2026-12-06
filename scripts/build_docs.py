@@ -45,6 +45,7 @@ PAGES = [
         "Transactions",
         "Functions that run atomically on every node, in log order, and clusterio.now().",
     ),
+    ("Guide", "sql", "sql.md", "SQL", "clusterio.sqlite3: the sqlite3 module, with a database every node shares."),
     (
         "Guide",
         "coordination",

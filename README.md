@@ -47,9 +47,9 @@ files, and keeps working when one host dies.
 
 ## Why ClusterIO
 
-- **Familiar.** `dict`, `list`, `set`, `open`, `threading.Lock`,
-  `queue.Queue`. No client
-  library, query language or schema to learn.
+- **Familiar.** `dict`, `list`, `set`, `open`, `sqlite3`,
+  `threading.Lock`, `queue.Queue`. No client library or new query
+  language to learn.
 - **Nothing to operate.** No ZooKeeper, etcd or Redis. Each process that
   imports `clusterio` is a node; `pip install clusterio` is the whole setup.
 - **Peer-to-peer and fast.** Every node holds the whole state, so reads are
@@ -110,6 +110,23 @@ jobs.put({"url": "https://example.com"})
 print(jobs.get(timeout=5))
 ```
 
+## Query with SQL
+
+`clusterio.sqlite3` is the `sqlite3` module with a database every host
+shares. A write runs on every host in log order; a read is a local query:
+
+```python
+from clusterio import sqlite3
+
+db = sqlite3.connect()
+db.execute("CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, lang TEXT)")
+db.execute("INSERT OR REPLACE INTO users VALUES (?, ?)", ("ada", "python"))
+print(db.execute("SELECT * FROM users").fetchall())
+```
+
+`random()`, `CURRENT_TIMESTAMP` and the rest give every host the same
+values; see [SQL](https://clusterio.julin.ai/sql/).
+
 ## From one host to three
 
 ```sh
@@ -149,6 +166,7 @@ with Cluster(node="a", peers={"a": "127.0.0.1:7001"}, data=".clusterio/a") as cl
 | `clusterio.open(path, mode="r", encoding=None)` | A shared file; modes `r`, `w`, `a`, each with or without `b` |
 | `clusterio.listdir(path="")`, `clusterio.remove(path)` | As `os.listdir` and `os.remove` |
 | `@clusterio.transaction` | Run a function atomically on every node |
+| `clusterio.sqlite3.connect()` | As `sqlite3.connect`: a SQL database every host shares, each write run on every host |
 | `clusterio.set(name)` | A shared `set` of JSON values |
 | `clusterio.lock(name, ttl=10)` | A lock with a lease, used as `threading.Lock` |
 | `clusterio.semaphore(name, value, ttl=10)` | As `threading.BoundedSemaphore`, each permit a lease |
@@ -198,7 +216,7 @@ Raft is easy to get almost right, so ClusterIO checks itself in layers:
 | The node is its specification | `raft.Node`, the code that runs, carries Temporal Typing clauses; Tanny checks its method bodies against them for every message a model gives |
 | Model checking a cluster | Tanny explores every state of bounded models of a cluster and checks Election Safety, Leader Append-Only, Log Matching, Leader Completeness and State Machine Safety, with the node's decision functions |
 | Simulation | Real nodes on a network that loses, repeats and reorders messages, with crashes: the node's own clauses and the five properties after every step |
-| Faults, checked as Jepsen does | Real three-node clusters over TCP under partitions, crashes, loss, delay and repetition: histories of reads, writes and compare-and-sets checked linearizable; no acknowledged write lost or applied twice; every node converges after healing |
+| Faults, checked as Jepsen does | Real three-node clusters over TCP under partitions, crashes, loss, delay and repetition: histories of reads, writes and compare-and-sets checked linearizable; no acknowledged write lost or applied twice; SQL transfers keep their total; every node converges after healing, to the same SQL database byte for byte |
 | Hostile input | Random and malformed messages leave a node unchanged or keep every clause of its specification; garbage on its port, and nodes configured with other peers, are refused |
 | Mutants | Twelve planted Raft bugs, Figure 8 among them: the tests or the model checker must catch each |
 | Differential | `Dict`, `List`, `Set`, `Queue`, `Lock`, `Semaphore`, `Event` and `Barrier` against their builtin and `threading` namesakes on random operations |

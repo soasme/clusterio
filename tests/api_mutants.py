@@ -44,6 +44,7 @@ CONDITIONS = ["tests/test_conditions.py"]
 MORE = ["tests/test_more_stdlib.py"]
 FUTURES = ["tests/test_futures.py"]
 TESTING = ["tests/test_testing.py"]
+SQLITE = ["tests/test_sqlite3.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
     "a node claims a run of another's job": (
@@ -92,8 +93,8 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a failed transaction keeps its writes": (
         "store.py",
-        'self.conn.execute("ROLLBACK TO op")',
-        "pass",
+        '            self.conn.execute("ROLLBACK TO op")\n            return Applied(rid, error=describe_error(e))\n        finally:',
+        "            return Applied(rid, error=describe_error(e))\n        finally:",
         API + FAILURE,
     ),
     "a retried write is applied twice": (
@@ -534,8 +535,8 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a snapshot does not carry the configuration": (
         "store.py",
-        '                        *([("config", config[0])] if config else []),\n',
-        "",
+        '                meta["config"] = config[0]',
+        "                pass",
         MEMBERS,
     ),
     "a new member is never sent to": (
@@ -559,21 +560,58 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a snapshot does not carry the clock": (
         "store.py",
-        '("now", clock[0] if clock else 0.0)',
-        '("now", 0.0)',
+        "now=clock[0] if clock else 0.0",
+        "now=0.0",
         COMPACTION,
     ),
-    "a snapshot of other columns passes for one": (
+    "a snapshot of tables made otherwise passes for one": (
         "store.py",
-        "        if any(_columns(conn, t) != STATE_COLUMNS[t] for t in STATE_TABLES):",
+        "        if made != OWN:",
         "        if False:",
         COMPACTION,
     ),
-    "a snapshot is installed in steps": (
+    "a snapshot brings the leader's vote": (
         "store.py",
-        "        try:\n            with self._tx():\n                for table in STATE_TABLES:",
-        "        try:\n            if True:\n                for table in STATE_TABLES:",
-        COMPACTION,
+        '            snapshot.execute("DELETE FROM meta")\n',
+        "",
+        SQLITE,
+    ),
+    # clusterio.sqlite3: every node computes the same.
+    "SQL's now is the node's clock": (
+        "sql.py",
+        'values[at : at + 1] = [_entry().now, "subsec"] if word == "subsec" else [_entry().now]',
+        "pass",
+        SQLITE,
+    ),
+    "SQL's random() is the node's own": (
+        "sql.py",
+        "return _entry().rng.getrandbits(64) - 2**63",
+        "return random.getrandbits(64) - 2**63",
+        SQLITE,
+    ),
+    "SQL may use clusterio's tables": (
+        "sql.py",
+        'if name is not None and (name.lower() in self.reserved or name.lower().startswith("clusterio")):',
+        "if False:",
+        SQLITE,
+    ),
+    "a refused statement stops the node": (
+        "store.py",
+        "if isinstance(e, Missing) or statements.faults or not sql.is_outcome(e):",
+        "if True:",
+        SQLITE,
+    ),
+    "a node's own error caught in a transaction is its outcome": (
+        "store.py",
+        "        if statements.faults:\n            raise statements.faults[0]\n",
+        "",
+        SQLITE,
+    ),
+    "a call that raises keeps its statements before": (
+        "sql.py",
+        '        conn.execute("ROLLBACK TO clusterio_sql")\n',
+        "",
+        SQLITE,
     ),
 }
 
