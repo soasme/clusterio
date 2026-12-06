@@ -149,13 +149,6 @@ def test_an_idle_executor_writes_nothing(one: Cluster) -> None:
         assert one.status()["commit_index"] == before
 
 
-ORPHANS: list[str] = []  # its own, as a worker of another test may still be running add()
-
-
-def orphan() -> None:
-    ORPHANS.append(threading.current_thread().name)
-
-
 def test_the_tasks_of_a_submitter_that_died_are_dropped_and_never_run(tmp_path: Path) -> None:
     RELEASE.clear()
     nodes = Nodes(tmp_path)
@@ -167,14 +160,14 @@ def test_the_tasks_of_a_submitter_that_died_are_dropped_and_never_run(tmp_path: 
         eventually(
             lambda: any(t["state"] == "running" for t in nodes.nodes["b"].dict("clusterio.tasks:orphans").values())
         )
-        ORPHANS.clear()
-        submitter.submit(orphan)  # waits behind block: the only worker is busy
+        RAN.clear()
+        submitter.submit(add, 1)  # waits behind block: the only worker is busy
         nodes.stop("a")  # the submitter dies, and stops renewing its lease
         tasks = nodes.nodes["b"].dict("clusterio.tasks:orphans")
         eventually(lambda: len(tasks) == 1, timeout=10)  # the pending task is dropped; the running one stays
         RELEASE.set()
         eventually(lambda: len(tasks) == 0, timeout=10)  # and goes once it finishes
-        assert not ORPHANS
+        assert not RAN
         worker.shutdown()
     finally:
         RELEASE.set()
@@ -199,17 +192,15 @@ def test_with_retries_a_task_whose_node_dies_runs_again_on_another(tmp_path: Pat
     STARTS.clear()
     nodes = Nodes(tmp_path)
     try:
-        lead = nodes.leader()  # the submitter: the node that dies must not be the leader, whose election
-        first, second = sorted(n for n in "abc" if n != lead)  # could outlast the submitter's lease
-        Executor(nodes.nodes[first]._self, "retried", max_workers=1, ttl=2.0, retries=1)
-        submitter = Executor(nodes.nodes[lead]._self, "retried", max_workers=0, ttl=2.0, retries=1)
+        nodes.leader()
+        Executor(nodes.nodes["b"]._self, "retried", max_workers=1, ttl=1.0, retries=1)
+        submitter = Executor(nodes.nodes["a"]._self, "retried", max_workers=0, ttl=1.0, retries=1)
         future = submitter.submit(block_first_run)
-        eventually(lambda: bool(STARTS))
-        assert STARTS == [first], STARTS
-        Executor(nodes.nodes[second]._self, "retried", max_workers=1, ttl=2.0, retries=1)
-        nodes.stop(first)  # mid-run: its lease lapses, and the task is pending again
+        eventually(lambda: STARTS == ["b"])
+        Executor(nodes.nodes["c"]._self, "retried", max_workers=1, ttl=1.0, retries=1)
+        nodes.stop("b")  # mid-run: its lease lapses, and the task is pending again
         assert future.result(timeout=20) == "ran again"
-        assert STARTS == [first, second]
+        assert STARTS == ["b", "c"]
         submitter.shutdown()
     finally:
         RELEASE.set()

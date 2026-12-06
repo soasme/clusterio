@@ -271,8 +271,8 @@ class Cluster:
         snapshot, which the log no longer holds. On a leader, ``heard`` gives the seconds since
         each peer last answered. ``halted`` is True once the node has
         stopped applying the log (it still stores and votes), and ``failed``
-        once it has stopped altogether; each after an error it logged. ``removed`` is True once this node
-        was removed from the members: a node removed by another never applies the change, so a member tells it.
+        once it has stopped altogether; each after an error it logged. ``removed`` is True once a member told
+        this node it was removed from the members, which it never learns from the log.
         """
         if store.applying() is not None:
             raise RuntimeError("a transaction cannot read status(): it differs from node to node")
@@ -296,7 +296,7 @@ class Cluster:
                 "halted": self._halted,
                 "failed": self._failed,
                 "closed": self._closed,
-                "removed": self._removed or self.node in store.removed(self.store.conn),
+                "removed": self._removed,
             }
 
         if not self._loop.is_running() or threading.current_thread() is self._thread:  # nothing changes it meanwhile

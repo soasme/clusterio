@@ -37,7 +37,6 @@ QUEUE_BYTES = 64 * 2**20  # and their bytes, at most: a peer down for long must 
 MAX_FRAME = 256 * 2**20  # bytes; a larger frame closes the connection
 RETRY = 0.02
 DRAIN = 0.5
-STALL = 5.0  # seconds a peer may take to take a write before its connection is dropped and dialled again
 HEADER = struct.Struct(">I")
 
 log = logging.getLogger("clusterio")
@@ -124,47 +123,24 @@ class Transport:
         return frame
 
     async def _dial(self, peer: str) -> None:
-        """Send ``peer`` its queue, over a connection dialled again whenever it closes or stalls.
-
-        The peer never writes on it: a read that returns means it closed, as a node that stopped does. Its
-        address is read at each dial, so a peer back at another, as a pod at a new IP, is reached there; a
-        connection to an address gone takes writes without an answer, so a write that stalls drops it too.
-        """
         queue = self.queues[peer]
         while True:
             try:
-                reader, writer = await asyncio.open_connection(*split_address(self.addresses[peer]))
+                _, writer = await asyncio.open_connection(*split_address(self.addresses[peer]))
             except OSError:
                 await asyncio.sleep(RETRY)  # keep what is queued: Raft takes late messages
                 continue
             _nodelay(writer)
-            closed = asyncio.ensure_future(reader.read(1))
-            get: asyncio.Future[bytes] | None = None
             try:
                 while True:
-                    get = asyncio.ensure_future(queue.get())
-                    await asyncio.wait({get, closed}, return_when=asyncio.FIRST_COMPLETED)
-                    if not get.done():
-                        raise ConnectionResetError("the peer closed the connection")
-                    writer.write(self._take(peer, get.result()))
-                    get = None
+                    writer.write(self._take(peer, await queue.get()))
                     while not queue.empty():
                         writer.write(self._take(peer, queue.get_nowait()))
-                    drained = asyncio.ensure_future(writer.drain())  # not wait_for: on 3.10 it may eat a cancel
-                    try:
-                        await asyncio.wait({drained, closed}, timeout=STALL, return_when=asyncio.FIRST_COMPLETED)
-                    finally:
-                        drained.cancel()
-                    if not drained.done() or drained.cancelled():
-                        raise ConnectionResetError("the peer closed the connection, or took no writes")
-                    drained.result()
+                    await writer.drain()
             except (OSError, asyncio.IncompleteReadError):
                 while not queue.empty():
                     self._take(peer, queue.get_nowait())
             finally:
-                if get is not None:
-                    get.cancel()
-                closed.cancel()
                 writer.close()
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

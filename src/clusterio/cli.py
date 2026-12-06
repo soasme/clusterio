@@ -70,10 +70,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         node = cluster.default()
     except (ValueError, RuntimeError, OSError) as e:  # its configuration or its data: say which, without a trace
         raise SystemExit(f"clusterio: {e}") from None
-    except KeyboardInterrupt:  # stopped as it started: nothing written yet waits on it
-        if threading.current_thread() is threading.main_thread():
-            signal.signal(signal.SIGTERM, previous)
-        return 0
     print(f"clusterio: node {node.node} of {','.join(sorted(node.peers))}, data in {node.data}", file=sys.stderr)
     scaler = kubernetes.Scaler(node, sts).start() if sts is not None else None
     try:
