@@ -179,12 +179,21 @@ def compacting(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
         monkeypatch.setattr(replica, "CHUNK", 4096)
 
 
-def run_clients(h: Harness, seconds: float, op: Any, clients: int = 6) -> None:
+def run_clients(h: Harness, seconds: float, op: Any, enough: Any, clients: int = 6) -> None:
+    """Run ``op`` from every client for ``seconds`` under the nemesis, and on, for a minute at most, until ``enough()``.
+
+    A slow machine completes fewer operations in a given time; it runs longer rather than checks less.
+    """
+    start = time.monotonic()
+
+    def running() -> bool:
+        elapsed = time.monotonic() - start
+        return elapsed < seconds or (elapsed < 60 and not enough())
+
     def client(i: int) -> None:
         rng = random.Random(i)
         name = NAMES[i % len(NAMES)]
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
+        while running():
             node = h.node(name)
             if node is None:
                 time.sleep(0.05)
@@ -277,14 +286,16 @@ def test_register_is_linearizable_under_faults(
         with lock:
             history[key].append(Op("read" if kind == "local read" else kind, arg, result, start, end))
 
+    def completed() -> int:
+        return sum(o.complete != float("inf") for ops in list(history.values()) for o in list(ops))
+
     try:
-        run_clients(h, 6.0, op)
+        run_clients(h, 6.0, op, lambda: completed() > 50)
         converge(h)
     finally:
         h.close()
     total = sum(len(ops) for ops in history.values())
-    completed = sum(o.complete != float("inf") for ops in history.values() for o in ops)
-    assert completed > 50, f"only {completed} of {total} operations completed"
+    assert completed() > 50, f"only {completed()} of {total} operations completed"
     for key, ops in history.items():
         assert linearizable(ops), f"{key}: not linearizable"
 
@@ -333,7 +344,7 @@ def test_members_added_under_faults_keep_every_acknowledged_append(
     adder = threading.Thread(target=add)
     adder.start()
     try:
-        run_clients(h, 6.0, op)
+        run_clients(h, 6.0, op, lambda: len(acknowledged) > 50)
         adder.join(60)
         assert added == ["d", "e"]
         converge(h)
@@ -373,7 +384,7 @@ def test_no_acknowledged_append_is_lost_or_doubled_under_faults(
             acknowledged.add(v)
 
     try:
-        run_clients(h, 6.0, op)
+        run_clients(h, 6.0, op, lambda: len(acknowledged) > 50)
         converge(h)
         final = list(next(n for n in (h.node(x) for x in NAMES) if n is not None).list("set"))
     finally:
@@ -418,7 +429,7 @@ def test_a_queue_hands_no_item_out_twice_under_faults(tmp_path: Path, seed: int)
                 got.append(item)
 
     try:
-        run_clients(h, 6.0, op)
+        run_clients(h, 6.0, op, lambda: len(put) > 50 and len(got) > 20)
         converge(h)
         q = next(n for n in (h.node(x) for x in NAMES) if n is not None).queue("jobs")
         while True:
@@ -459,7 +470,7 @@ def test_every_lock_grant_has_its_own_token_under_faults(tmp_path: Path, seed: i
             pass
 
     try:
-        run_clients(h, 6.0, op)
+        run_clients(h, 6.0, op, lambda: len(tokens) > 20)
         converge(h)
     finally:
         h.close()
@@ -498,7 +509,7 @@ def test_a_transaction_counts_once_under_faults(
             acknowledged.append(by)
 
     try:
-        run_clients(h, 6.0, op)
+        run_clients(h, 6.0, op, lambda: len(acknowledged) > 30)
         converge(h)
         nodes = [n for n in (h.node(x) for x in NAMES) if n is not None]
         states = [(dict(n.dict("counters")), list(n.list("increments"))) for n in nodes]
@@ -546,7 +557,7 @@ def test_a_set_pops_no_element_twice_under_faults(tmp_path: Path, seed: int) -> 
                 popped.append(v)
 
     try:
-        run_clients(h, 6.0, op)
+        run_clients(h, 6.0, op, lambda: len(added) > 30 and bool(popped))
         converge(h)
         nodes = [n for n in (h.node(x) for x in NAMES) if n is not None]
         left = [set(n.set("pool")) for n in nodes]
