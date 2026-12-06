@@ -149,7 +149,20 @@ def test_an_idle_executor_writes_nothing(one: Cluster) -> None:
         assert one.status()["commit_index"] == before
 
 
+HOLD = threading.Event()
+
+
+def hold() -> str:
+    """Keeps the only worker busy until the test lets it go: a wait that timed out would free it too soon."""
+    HOLD.wait(120)
+    return "held"
+
+
 ORPHANS: list[str] = []  # its own, as a worker of another test may still be running add()
+
+
+def lead_probe(nodes):
+    return [n for n, c in nodes.nodes.items() if c.status()["role"] == "leader"]
 
 
 def orphan() -> None:
@@ -157,27 +170,28 @@ def orphan() -> None:
 
 
 def test_the_tasks_of_a_submitter_that_died_are_dropped_and_never_run(tmp_path: Path) -> None:
-    RELEASE.clear()
+    HOLD.clear()
     nodes = Nodes(tmp_path)
     try:
         nodes.leader()
         worker = Executor(nodes.nodes["b"]._self, "orphans", max_workers=1, ttl=1.0)
         submitter = Executor(nodes.nodes["a"]._self, "orphans", max_workers=0, ttl=1.0)
-        submitter.submit(block)
+        submitter.submit(hold)
         eventually(
             lambda: any(t["state"] == "running" for t in nodes.nodes["b"].dict("clusterio.tasks:orphans").values())
         )
         ORPHANS.clear()
-        submitter.submit(orphan)  # waits behind block: the only worker is busy
+        submitter.submit(orphan)  # waits behind hold: the only worker is busy
         nodes.stop("a")  # the submitter dies, and stops renewing its lease
         tasks = nodes.nodes["b"].dict("clusterio.tasks:orphans")
         eventually(lambda: len(tasks) == 1, timeout=10)  # the pending task is dropped; the running one stays
-        RELEASE.set()
+        print("LEFT", lead_probe(nodes), {k: (v["state"], v.get("fn")) for k, v in tasks.items()})
+        HOLD.set()
         eventually(lambda: len(tasks) == 0, timeout=10)  # and goes once it finishes
         assert not ORPHANS
         worker.shutdown()
     finally:
-        RELEASE.set()
+        HOLD.set()
         nodes.close()
 
 
