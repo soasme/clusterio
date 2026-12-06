@@ -224,6 +224,8 @@ def nodes(tmp_path: Path) -> Iterator[Nodes]:
 
 # What would make nodes differ is refused, or made the same on each.
 
+DBSTAT = "ENABLE_DBSTAT_VTAB" in {o for (o,) in stdlib_sqlite3.connect(":memory:").execute("PRAGMA compile_options")}
+
 
 @pytest.mark.parametrize(
     "statement, why",
@@ -247,7 +249,11 @@ def nodes(tmp_path: Path) -> Iterator[Nodes]:
         ("CREATE TRIGGER tr AFTER INSERT ON lists BEGIN SELECT 1; END", "clusterio's own"),
         ("DROP TABLE log", "clusterio's own"),
         ("ALTER TABLE meta RENAME TO m", "clusterio's own"),
-        ("SELECT * FROM dbstat", "lays out"),
+        pytest.param(
+            "SELECT * FROM dbstat",
+            "lays out",
+            marks=pytest.mark.skipif(not DBSTAT, reason="this SQLite is built without dbstat: no such table"),
+        ),
         ("CREATE VIRTUAL TABLE s USING dbstat", "virtual tables of dbstat"),
     ],
 )

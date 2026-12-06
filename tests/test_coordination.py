@@ -319,22 +319,26 @@ def test_semaphore_bounds_holders_across_nodes(nodes: Nodes) -> None:
     assert most == 2
 
 
+# Three ttls: renewed every ttl / 3, the lease is renewed some nine times. A ttl of a second leaves each renewal
+# two thirds of one to commit, which a loaded CI runner needs.
+
+
 def test_a_held_permit_outlives_its_ttl_while_renewed(cluster: Cluster) -> None:
-    sem = cluster.semaphore("s", 1, ttl=0.3)
+    sem = cluster.semaphore("s", 1, ttl=1)
     assert sem.acquire()
-    time.sleep(1.0)
-    assert not cluster.semaphore("s", 1, ttl=0.3).acquire(blocking=False)
+    time.sleep(3)
+    assert not cluster.semaphore("s", 1, ttl=1).acquire(blocking=False)
     sem.release()
 
 
 def test_reacquiring_right_after_release_is_still_renewed(cluster: Cluster) -> None:
-    lock = cluster.lock("l", ttl=0.3)
+    lock = cluster.lock("l", ttl=1)
     for _ in range(3):
         lock.acquire()
         lock.release()
     lock.acquire()
-    time.sleep(1.0)
-    assert not cluster.lock("l", ttl=0.3).acquire(blocking=False)
+    time.sleep(3)
+    assert not cluster.lock("l", ttl=1).acquire(blocking=False)
     lock.release()
 
 
