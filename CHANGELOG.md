@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0
+
+* Give the merged disk and SQL tests request ids in the writer:seq form writes now carry
+* Merge remote-tracking branch 'origin/tanny-specs'
+* Merge remote-tracking branch 'origin/port-dqlite-tests'
+* Stop a node whose disk fails inside a transaction rather than apply the failure as the transaction's outcome
+* Add pre-vote, so a server cut off and back no longer deposes a working leader, and fix the waits it uncovered
+* Tell a barrier party that wakes past the resets the barrier keeps that it broke, rather than let it go on from a generation that was reset
+* Never splice two snapshots of the same index and size into one file on a follower
+* Apply a write sent again once however late its copy comes, where nodes forgot it after 10,000 entries
+* Specify scheduled jobs for Tanny: each run of a job is taken once, by its node, never early, whatever each node last read
+* Enforce foreign keys in clusterio.sqlite3, and refuse every spelling of VACUUM
+
 ## 0.8.0
 
 * Run the dbstat refusal test only where SQLite has dbstat, and give the lease renewal tests a ttl a loaded CI runner renews in time
