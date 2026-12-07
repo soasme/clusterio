@@ -45,6 +45,7 @@ MORE = ["tests/test_more_stdlib.py"]
 FUTURES = ["tests/test_futures.py"]
 TESTING = ["tests/test_testing.py"]
 SQLITE = ["tests/test_sqlite3.py"]
+DISK = ["tests/test_disk.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
     "a node claims a run of another's job": (
@@ -618,6 +619,19 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "        if statements.faults:\n            raise statements.faults[0]\n",
         "",
         SQLITE,
+    ),
+    "a fault a transaction catches is applied as its outcome": (
+        "store.py",
+        "        if entry is not None and sql.is_fault(e):\n",
+        "        if False:\n",
+        DISK,
+    ),
+    "the store rolls back what SQLite rolled back already": (
+        "store.py",
+        "            if self.conn.in_transaction:  # a full disk, among others, has SQLite roll it back itself\n"
+        '                self.conn.execute("ROLLBACK")\n',
+        '            self.conn.execute("ROLLBACK")\n',
+        DISK,
     ),
     "foreign keys are not enforced": (
         "store.py",

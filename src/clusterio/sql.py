@@ -552,10 +552,12 @@ def run(conn: sqlite3.Connection, reserved: frozenset[str], statements: list[tup
                 rowcount = max(rowcount, 0) + cursor.rowcount
             lastrowid = cursor.lastrowid if is_insert(sql) and cursor.rowcount > 0 else None
     except BaseException:
-        conn.execute("ROLLBACK TO clusterio_sql")
+        if conn.in_transaction:  # else SQLite rolled it all back, on a fault, which is raised
+            conn.execute("ROLLBACK TO clusterio_sql")
         raise
     finally:
-        conn.execute("RELEASE clusterio_sql")
+        if conn.in_transaction:
+            conn.execute("RELEASE clusterio_sql")
     return Result(rows, description, rowcount, lastrowid)
 
 
