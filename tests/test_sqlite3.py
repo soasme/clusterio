@@ -725,8 +725,8 @@ def test_a_malformed_entry_fails_alike_on_every_node_and_the_log_goes_on(tmp_pat
     outcomes = []
     for k in range(2):
         s = Store(str(tmp_path / f"{k}.db"))
-        [outcome] = s.apply(1, [json.dumps({"id": "r1", "now": 1, "op": op})])
-        [after] = s.apply(2, [entry("r2", "sql_execute", "CREATE TABLE t (x)", [])])
+        [outcome] = s.apply(1, [json.dumps({"id": "r:1", "now": 1, "op": op})])
+        [after] = s.apply(2, [entry("r:2", "sql_execute", "CREATE TABLE t (x)", [])])
         assert outcome.error is not None and after.error is None and s.meta("applied") == 2
         outcomes.append(outcome.error)
         s.close()

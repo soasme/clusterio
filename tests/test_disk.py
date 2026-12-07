@@ -148,7 +148,7 @@ def test_a_fault_a_transaction_catches_still_stops_the_node(monkeypatch: pytest.
     monkeypatch.setitem(store.OPS, "dict_set", flaky)
     s = Store(":memory:")
     with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
-        s.apply(1, [dumps({"id": "r", "now": 0.0, "op": ["call", "nowhere:careless", [], {}]})])
+        s.apply(1, [dumps({"id": "r:1", "now": 0.0, "op": ["call", "nowhere:careless", [], {}]})])
     assert writes["n"] == 1 and s.meta("applied", 0) == 0
 
 
