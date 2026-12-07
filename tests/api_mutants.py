@@ -331,6 +331,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "if size > BATCH_BYTES:",
         RAFT,
     ),
+    "a busy leader's heartbeat never comes": (
+        "replica.py",
+        '        if node.role == "leader" and sent_to >= set(raft.targets(self.id, self.members, node.learners)):',
+        "        if sent_to:",
+        WIRE,
+    ),
     "frames from another cluster are taken": (
         "net.py",
         'if message.get("cluster") != self.cluster:',
@@ -368,6 +374,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "replica.py",
         "        if self.now - transfer.sent < RESEND:",
         "        if transfer.sent > float('-inf') and transfer.offset > 0:",
+        COMPACTION,
+    ),
+    "a follower is sent again a snapshot it holds": (
+        "replica.py",
+        "transfer.term != node.term or transfer.snapshot.index < node.next_index[peer]:",
+        "transfer.term != node.term:",
         COMPACTION,
     ),
     "a snapshot is installed without its log": (

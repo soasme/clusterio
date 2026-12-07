@@ -59,6 +59,12 @@ def grant_vote(term: int, current_term: int, log_ok: bool, free: bool) -> bool:
     return term == current_term and log_ok and free
 
 
+def grant_pre_vote(term: int, current_term: int, log_ok: bool, free: bool, leaderless: bool) -> bool:
+    """Whether I would vote for a candidate in ``term``, were it to stand (Ongaro's dissertation, §9.6): its term
+    is past mine, or mine and my vote is free; its log is up to date; and I know no leader, so I too would stand."""
+    return (term > current_term or (term == current_term and free)) and log_ok and leaderless
+
+
 def append_log_ok(prev_log_index: int, prev_log_term: int, my_term_at_prev: int) -> bool:
     """Whether my log holds the leader's entry at ``prev_log_index``; ``my_term_at_prev`` is -1 past my log's end."""
     return prev_log_index == 0 or my_term_at_prev == prev_log_term
@@ -162,10 +168,17 @@ def changes_one(config: Members, new: Members) -> bool:
 def may_stand(
     id: str, members: Members, base_index: int, base_config: Members, configs: Configs, commit_index: int
 ) -> bool:
-    """Whether a server may stand for election: a member of its newest configuration, or of its newest committed
-    one. A leader that removed itself may be needed until the change commits (Ongaro's dissertation, §4.2.2)."""
-    return id in configuration(members, base_config, configs) or id in configuration(
-        members, base_config, configs[: commit_index - base_index]
+    """Whether a server may stand for election: a member of its newest configuration, or of the one before it
+    while the change to the newest may not be committed. A leader that removed itself may be needed until the
+    change commits (Ongaro's dissertation, §4.2.2); and a server that restarted knows of fewer commits than it
+    did, so the configuration before its last change says whether it is needed, not the one it knows committed."""
+    if id in configuration(members, base_config, configs):
+        return True
+    changed = [k for k in range(len(configs)) if len(configs[k]) > 0]
+    return (
+        len(changed) > 0
+        and base_index + changed[len(changed) - 1] + 1 > commit_index
+        and id in configuration(members, base_config, configs[: changed[len(changed) - 1]])
     )
 
 
@@ -308,15 +321,26 @@ def snapshot_agrees(
         lambda s: implies(s.role != "follower", s.voted_for == s.id and s.id in s.votes)
     ),
     leaders_lead=Invariant(lambda s: (s.role == "leader") == (s.leader == s.id)),
+    # Pre-votes are counted only while no leader is known: a leader, or a message from one, ends them.
+    pre_votes_only_without_a_leader=Invariant(
+        lambda s: implies(len(s.pre_votes) > 0, s.role != "leader" and s.leader == NONE and s.id in s.pre_votes)
+    ),
     # Only a member stands for election.
     config_is_the_newest=Invariant(
         lambda s: current(s.members, s.config) == configuration(s.members, s.base_config, s.configs)
     ),
+    # may_stand, said again: a member of the newest configuration, or of the one before its last change, uncommitted.
     candidates_are_members=Invariant(
         lambda s: implies(
             s.role == "candidate",
             s.id in configuration(s.members, s.base_config, s.configs)
-            or s.id in configuration(s.members, s.base_config, s.configs[: s.commit_index - s.base_index]),
+            or any(
+                len(s.configs[k]) > 0
+                and all(len(c) == 0 for c in s.configs[k + 1 :])
+                and s.base_index + k + 1 > s.commit_index
+                and s.id in configuration(s.members, s.base_config, s.configs[:k])
+                for k in range(len(s.configs))
+            ),
         )
     ),
     leaders_track_peers=Invariant(
@@ -351,6 +375,15 @@ def snapshot_agrees(
             term_at(prime(s.base_index), prime(s.base_term), prime(s.terms), k)
             == term_at(s.base_index, s.base_term, s.terms, k)
             for k in range(max(s.base_index, prime(s.base_index)) + 1, s.commit_index + 1)
+        )
+    ),
+    # A server stands for election only once a majority of its configuration would vote for it: a server cut off
+    # from the others does not raise its term, and so cannot depose a leader when it is back (§9.6).
+    candidates_stand_by_a_majority_of_pre_votes=ActionInvariant(
+        lambda s: implies(
+            s.role != "candidate" and prime(s.role) == "candidate",
+            2 * len({v for v in prime(s.pre_votes) if v in current(prime(s.members), prime(s.config))})
+            > len(current(prime(s.members), prime(s.config))),
         )
     ),
     # A candidate becomes leader by the votes of a majority of its configuration, counting no one else's.
@@ -443,6 +476,7 @@ class Node:
     role: State[Role] = "follower"
     leader: State[str] = NONE
     votes: State[frozenset[str]] = frozenset()
+    pre_votes: State[frozenset[str]] = frozenset()  # who would vote for this node in the next term, itself too
     next_index: State[dict[str, int]] = field(default_factory=dict)
     match_index: State[dict[str, int]] = field(default_factory=dict)
     waiting: State[frozenset[str]] = frozenset()  # peers with an append-entries message unanswered
@@ -458,20 +492,29 @@ class Node:
                 and may_stand(s.id, s.members, s.base_index, s.base_config, s.configs, s.commit_index)
             )
         ),
-        Action(lambda s: prime(s.term) == s.term + 1 and prime(s.voted_for) == s.id),
+        Action(
+            lambda s: (
+                implies(prime(s.role) == "leader", prime(s.term) == s.term + 1 and prime(s.voted_for) == s.id)
+                and implies(
+                    prime(s.role) != "leader",
+                    prime(s.term) == s.term and prime(s.role) == "follower" and prime(s.pre_votes) == {s.id},
+                )
+            )
+        ),
     ]:
-        """Start an election: a member, follower or candidate, that heard from no leader in time.
+        """Ask the others whether they would vote for this node in the next term: a member, follower or candidate,
+        that heard from no leader in time. A majority would, and it stands (``receive_pre_vote``); alone, it leads.
 
-        A server that removed itself, the change not yet committed, stands too: only the members' votes count.
+        A server that removed itself, the change not yet committed, asks too: only the members' answers count.
         """
         config = current(self.members, self.config)
         peers = others(self.id, config)
-        self.term += 1
-        self.role = "candidate"
-        self.voted_for = self.id
-        self.votes = frozenset({self.id})
         self.leader = NONE
         if self.id in config and is_quorum(1, len(config)):  # alone: lead at once
+            self.term += 1
+            self.voted_for = self.id
+            self.votes = frozenset({self.id})
+            self.pre_votes = frozenset()
             self.role = "leader"
             self.leader = self.id
             self.terms.append(self.term)
@@ -498,11 +541,13 @@ class Node:
                 )
                 for p in sent
             ]
+        self.role = "follower"
+        self.pre_votes = frozenset({self.id})
         last = self.base_index + len(self.terms)
         return [
             {
-                "type": "request_vote",
-                "term": self.term,
+                "type": "request_pre_vote",
+                "term": self.term + 1,
                 "source": self.id,
                 "dest": p,
                 "last_log_term": term_at(self.base_index, self.base_term, self.terms, last),
@@ -577,15 +622,28 @@ class Node:
         self.role = "follower"
         self.leader = NONE
 
+    def forget_leader(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.role == "follower"),
+        Action(lambda s: prime(s.leader) == NONE and prime(s.term) == s.term and prime(s.voted_for) == s.voted_for),
+    ]:
+        """Forget the leader: a follower that may not stand, and heard from no leader in time. It would vote, were
+        it asked, so it says so to a pre-vote, as a member that stands would: a server that joins, until its log
+        names it, may be the vote a member needs."""
+        self.leader = NONE
+
     def set_learners(
         self, learners: Members
     ) -> Annotated[list[Message], Requires(lambda s, learners: s.id not in learners), Action()]:
         """Send the log to ``learners`` too, if this node leads: followers, which never count. The state machine
         names them, and every node sets them as it applies them; only a leader sends them anything."""
+        before = targets(self.id, current(self.members, self.config), self.learners)
         self.learners = learners
         if self.role != "leader":
             return []
-        new = [p for p in targets(self.id, current(self.members, self.config), learners) if p not in self.next_index]
+        new = [p for p in targets(self.id, current(self.members, self.config), learners) if p not in before]
         for p in new:
             self.next_index[p] = self.base_index + len(self.terms) + 1
             self.match_index[p] = 0
@@ -628,6 +686,7 @@ class Node:
         A new member starts with nothing: the leader sends it entries, or its snapshot, from the start. A leader
         that removes itself leads on, counting the others only, until the change commits.
         """
+        before = targets(self.id, current(self.members, self.config), self.learners)
         self.terms.append(self.term)
         self.values.append(value)
         self.configs.append(config)
@@ -635,10 +694,16 @@ class Node:
         last = self.base_index + len(self.terms)
         peers = targets(self.id, config, self.learners)
         for p in peers:
-            if p not in self.next_index:
+            if p not in before:  # new, or back with other data: what it held before counts no more
                 self.next_index[p] = last
                 self.match_index[p] = 0
                 self.told[p] = self.commit_index
+        # It counts at once: a leader that removed the other members holds a majority of the new configuration
+        # alone, and no answer will come to commit it.
+        agreed = agreed_index(acks(self.id, config, last, self.match_index))
+        self.commit_index = new_commit_index(
+            agreed, term_at(self.base_index, self.base_term, self.terms, agreed), self.term, self.commit_index
+        )
         ready = [p for p in peers if p not in self.waiting]
         self.waiting = self.waiting | frozenset(ready)
         for p in ready:
@@ -702,6 +767,7 @@ class Node:
             self.role = "follower"
             self.voted_for = NONE
             self.leader = NONE
+            self.pre_votes = frozenset()
         last = self.base_index + len(self.terms)
         log_ok = log_up_to_date(
             last_log_term, last_log_index, term_at(self.base_index, self.base_term, self.terms, last), last
@@ -719,6 +785,7 @@ class Node:
             self.role = "follower"
             self.voted_for = NONE
             self.leader = NONE
+            self.pre_votes = frozenset()
         if term != self.term or not granted or self.role != "candidate":
             return []
         self.votes = self.votes | {source}
@@ -729,6 +796,7 @@ class Node:
         # Become leader, and append a no-op of this term to commit the earlier terms' entries.
         self.role = "leader"
         self.leader = self.id
+        self.pre_votes = frozenset()
         self.terms.append(self.term)
         self.values.append(NOOP)
         self.configs.append(())
@@ -750,6 +818,75 @@ class Node:
                 self.commit_index,
             )
             for p in peers
+        ]
+
+    def receive_request_pre_vote(
+        self, term: int, source: str, last_log_term: int, last_log_index: int
+    ) -> Annotated[
+        list[Message],
+        Requires(lambda s, term, source, last_log_term, last_log_index: source != s.id),
+        # Asking changes nothing: a server that cannot win raises no one's term.
+        Action(
+            lambda s, term, source, last_log_term, last_log_index: (
+                prime(s.term) == s.term
+                and prime(s.voted_for) == s.voted_for
+                and prime(s.role) == s.role
+                and prime(s.leader) == s.leader
+            )
+        ),
+        Ensures(lambda s, term, source, last_log_term, last_log_index, result: len(result) <= 1),
+    ]:
+        """Say whether this node would vote for ``source`` in ``term``, were it to stand; a refusal carries this
+        node's term, so a server behind learns it, as a server whose log is the most up to date must to win.
+        A server removed that asks, as one does that never heard so, is refused while there is a leader."""
+        last = self.base_index + len(self.terms)
+        log_ok = log_up_to_date(
+            last_log_term, last_log_index, term_at(self.base_index, self.base_term, self.terms, last), last
+        )
+        granted = grant_pre_vote(term, self.term, log_ok, self.voted_for in (NONE, source), self.leader == NONE)
+        return [
+            {
+                "type": "pre_vote",
+                "term": term if granted else self.term,
+                "source": self.id,
+                "dest": source,
+                "granted": granted,
+            }
+        ]
+
+    def receive_pre_vote(
+        self, term: int, source: str, granted: bool
+    ) -> Annotated[list[Message], Requires(lambda s, term, source, granted: source != s.id), Action()]:
+        """Count an answer to ``request_pre_vote``; with a majority of the configuration's, stand for election."""
+        if not granted:
+            if term > self.term:
+                self.term = term
+                self.role = "follower"
+                self.voted_for = NONE
+                self.leader = NONE
+                self.pre_votes = frozenset()
+            return []
+        if term != self.term + 1 or len(self.pre_votes) == 0 or self.role != "follower":
+            return []  # an answer to another round, or this node asks no more
+        self.pre_votes = self.pre_votes | {source}
+        config = current(self.members, self.config)
+        if not is_quorum(len({v for v in self.pre_votes if v in config}), len(config)):
+            return []
+        self.term += 1
+        self.role = "candidate"
+        self.voted_for = self.id
+        self.votes = frozenset({self.id})
+        last = self.base_index + len(self.terms)
+        return [
+            {
+                "type": "request_vote",
+                "term": self.term,
+                "source": self.id,
+                "dest": p,
+                "last_log_term": term_at(self.base_index, self.base_term, self.terms, last),
+                "last_log_index": last,
+            }
+            for p in others(self.id, config)
         ]
 
     def receive_append_entries(
@@ -790,6 +927,7 @@ class Node:
             self.role = "follower"
             self.voted_for = NONE
             self.leader = NONE
+            self.pre_votes = frozenset()
         if term < self.term:
             return [
                 {
@@ -805,6 +943,7 @@ class Node:
             return []  # another leader of my term: Election Safety says there is none
         self.role = "follower"
         self.leader = source
+        self.pre_votes = frozenset()
         last_new = prev_log_index + len(entry_terms)
         start = 0
         if prev_log_index < self.base_index:
@@ -872,6 +1011,7 @@ class Node:
             self.role = "follower"
             self.voted_for = NONE
             self.leader = NONE
+            self.pre_votes = frozenset()
         if term < self.term:
             return [
                 {
@@ -887,6 +1027,7 @@ class Node:
             return []  # another leader of my term: Election Safety says there is none
         self.role = "follower"
         self.leader = source
+        self.pre_votes = frozenset()
         if last_index > self.commit_index:  # else what it holds this node has applied already
             if term_at(self.base_index, self.base_term, self.terms, last_index) == last_term:
                 self.terms = self.terms[last_index - self.base_index :]  # keep the entries after it
@@ -928,6 +1069,7 @@ class Node:
             self.role = "follower"
             self.voted_for = NONE
             self.leader = NONE
+            self.pre_votes = frozenset()
         config = current(self.members, self.config)
         peers = targets(self.id, config, self.learners)
         if term != self.term or self.role != "leader" or source not in peers:
@@ -1018,6 +1160,10 @@ class Node:
 #
 # A sent message stays in ``network`` and may be received any number of
 # times, or never: the network may lose, repeat, delay and reorder.
+#
+# A node stands for election only once a majority answers its pre-vote (``Node.timeout``). The model leaves that
+# out: ``start_election`` may be taken whenever a server may stand, which a pre-vote only makes rarer, so the
+# properties that hold here hold with it.
 
 NIL = 0
 REQUEST_VOTE = 1
@@ -1058,6 +1204,17 @@ def model_config(first: int, log: ModelLog) -> frozenset[int]:
 
 def model_removed(log: ModelLog) -> frozenset[int]:
     return frozenset(e[1] - REMOVE for e in log if e[1] > REMOVE)
+
+
+def model_may_stand(first: int, log: ModelLog, commit_index: int, i: int) -> bool:
+    """``may_stand``, of a log in the model: a member of its newest configuration, or of the one before its last
+    change while that change is not committed."""
+    changed = [k for k in range(len(log)) if log[k][1] > ADD]
+    return i in model_config(first, log) or (
+        len(changed) > 0
+        and changed[len(changed) - 1] + 1 > commit_index
+        and i in model_config(first, log[: changed[len(changed) - 1]])
+    )
 
 
 def model_changes_settled(log: ModelLog, commit_index: int, term: int) -> bool:
@@ -1184,9 +1341,7 @@ class RaftSpec(Protocol):
         None,
         Requires(
             lambda s, i: (
-                i in servers(s.n)
-                and s.role[i] != "leader"
-                and (i in model_config(s.first, s.log[i]) or i in model_config(s.first, s.log[i][: s.commit_index[i]]))
+                i in servers(s.n) and s.role[i] != "leader" and model_may_stand(s.first, s.log[i], s.commit_index[i], i)
             )
         ),
         Action(

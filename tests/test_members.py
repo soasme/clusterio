@@ -326,6 +326,7 @@ def test_a_candidate_counts_only_the_votes_of_members() -> None:
 
     node = Node(id="a", members=("a", "b", "c"))
     node.timeout()
+    node.receive_pre_vote(1, "b", True)
     assert node.role == "candidate"
     for stranger in ("d", "e", "f"):
         node.receive_vote(node.term, stranger, True)
@@ -385,6 +386,7 @@ def test_a_leader_appends_a_batch_in_order_and_drops_a_change_too_soon() -> None
     a = replica.Replica("a", ["a", "b", "c"], Store(":memory:"))
     a.start(0.0)
     a.timeout()
+    a.receive({"type": "pre_vote", "term": 1, "source": "b", "dest": "a", "granted": True})
     a.receive({"type": "vote", "term": 1, "source": "b", "dest": "a", "granted": True})
     assert a.role == "leader" and a.log == [(1, raft.NOOP)]
     a.receive({"type": "appended", "term": 1, "source": "b", "dest": "a", "success": True, "match_index": 1})
@@ -411,10 +413,11 @@ def test_a_member_removed_takes_no_part_and_the_rest_commit_without_it(tmp_path:
         stays = next(n for n in "abc" if n not in (leader, gone))
         nodes.nodes[stays].remove_member(gone)
         eventually(lambda: all(nodes.nodes[n].status()["members"] == sorted({leader, stays}) for n in (leader, stays)))
-        # It never hears it was removed, as the leader sends it nothing more: it stands, term after term, and no
-        # member with a leader takes its terms up, so the leader leads on.
+        # It never hears it was removed, as the leader sends it nothing more: it asks, timeout after timeout, if it
+        # would be voted for, and no member with a leader says so. Its term stays, and the leader leads on.
         term = nodes.nodes[leader].raft.term
-        eventually(lambda: nodes.nodes[gone].raft.term > term + 2)
+        time.sleep(10 * replica.ELECTION[1])
+        assert nodes.nodes[gone].raft.term <= term and nodes.nodes[gone].raft.leader is None
         assert nodes.nodes[leader].raft.role == "leader" and nodes.nodes[leader].raft.term == term
         nodes.stop(gone)
         nodes.nodes[leader].dict("d")["after"] = 1  # two members: both commit it
@@ -489,14 +492,17 @@ def test_a_leader_that_removed_itself_stands_until_the_change_commits() -> None:
     """Of two, "a" removes itself and stops leading before "b" has the change. "b" still needs a's vote, which a
     gives no candidate with a shorter log: so a stands, and wins on b's vote alone, the only one that counts."""
     a = raft.Node(id="a", members=("a", "b"))
-    [request] = a.timeout()
+    a.timeout()
+    [request] = a.receive_pre_vote(1, "b", True)
     [vote] = raft.Node(id="b", members=("a", "b")).receive_request_vote(1, "a", 0, 0)
     a.receive_vote(vote["term"], "b", vote["granted"])
     a.receive_appended(1, "b", True, 1)
     a.change_members("removes a", ("b",))
     a.step_down()
     assert a.commit_index == 1 and a.config == ("b",)
-    [request] = a.timeout()
+    [ask] = a.timeout()
+    assert ask["dest"] == "b" and ask["type"] == "request_pre_vote"
+    [request] = a.receive_pre_vote(2, "b", True)  # only b's answer counts, and b is all of the configuration
     assert request["dest"] == "b" and a.role == "candidate"
     a.receive_vote(2, "b", True)
     assert a.role == "leader"  # a leader not a member, whose change is yet to commit

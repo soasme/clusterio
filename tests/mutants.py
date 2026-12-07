@@ -17,6 +17,10 @@ from pathlib import Path
 SPEC = Path(__file__).parent.parent / "src" / "clusterio" / "raft.py"
 
 MUTANTS = {
+    "a server added again is counted at what it held before": (
+        "            if p not in before:  # new, or back with other data: what it held before counts no more",
+        "            if p not in self.next_index:",
+    ),
     "vote twice in a term": (
         "return term == current_term and log_ok and free",
         "return term == current_term and log_ok",
@@ -62,13 +66,41 @@ MUTANTS = {
         '                    "dest": source,\n                    "success": False,\n'
         '                    "match_index": 0,\n                }\n            ]\n        if self.role == "leader":\n'
         "            return []  # another leader of my term: Election Safety says there is none\n"
-        '        self.role = "follower"\n        self.leader = source\n        last_new',
+        '        self.role = "follower"\n        self.leader = source\n        self.pre_votes = frozenset()\n'
+        "        last_new",
         '        if term < self.term - 1:\n            return [\n                {\n                    "type": "appended",\n'
         '                    "term": self.term,\n                    "source": self.id,\n'
         '                    "dest": source,\n                    "success": False,\n'
         '                    "match_index": 0,\n                }\n            ]\n        if self.role == "leader":\n'
         "            return []  # another leader of my term: Election Safety says there is none\n"
-        '        self.role = "follower"\n        self.leader = source\n        last_new',
+        '        self.role = "follower"\n        self.leader = source\n        self.pre_votes = frozenset()\n'
+        "        last_new",
+    ),
+    # Pre-votes.
+    "grant a pre-vote while a leader is known": (
+        "return (term > current_term or (term == current_term and free)) and log_ok and leaderless",
+        "return (term > current_term or (term == current_term and free)) and log_ok",
+    ),
+    "grant a pre-vote to a stale log": (
+        "return (term > current_term or (term == current_term and free)) and log_ok and leaderless",
+        "return (term > current_term or (term == current_term and free)) and leaderless",
+    ),
+    "stand without a majority of pre-votes": (
+        "        if not is_quorum(len({v for v in self.pre_votes if v in config}), len(config)):\n            return []\n"
+        "        self.term += 1",
+        "        self.term += 1",
+    ),
+    "count a pre-vote of another round": (
+        'if term != self.term + 1 or len(self.pre_votes) == 0 or self.role != "follower":',
+        'if len(self.pre_votes) == 0 or self.role != "follower":',
+    ),
+    "a pre-vote refused teaches no term": (
+        "        if not granted:\n            if term > self.term:",
+        "        if not granted:\n            if False:",
+    ),
+    "a node that may not stand never forgets its leader": (
+        "        self.leader = NONE\n\n    def set_learners",
+        "        pass\n\n    def set_learners",
     ),
     # Compaction and snapshots.
     "compaction forgets the base term": (
@@ -130,9 +162,17 @@ MUTANTS = {
         "    return others(id, config)",
     ),
     "a leader that removed itself never stands again": (
-        "    return id in configuration(members, base_config, configs) or id in configuration(\n"
-        "        members, base_config, configs[: commit_index - base_index]\n    )",
-        "    return id in configuration(members, base_config, configs)",
+        "    changed = [k for k in range(len(configs)) if len(configs[k]) > 0]\n",
+        "    changed: list[int] = []\n",
+    ),
+    "a lone leader's change waits for an answer that never comes": (
+        "        # It counts at once: a leader that removed the other members holds a majority of the new configuration\n"
+        "        # alone, and no answer will come to commit it.\n"
+        "        agreed = agreed_index(acks(self.id, config, last, self.match_index))\n"
+        "        self.commit_index = new_commit_index(\n"
+        "            agreed, term_at(self.base_index, self.base_term, self.terms, agreed), self.term, self.commit_index\n"
+        "        )\n",
+        "",
     ),
     "a removed server's vote requests are taken up": (
         "        if len(config) > 0 and source not in config and self.leader != NONE:\n",
@@ -178,7 +218,8 @@ def main(command: list[str]) -> int:
 if __name__ == "__main__":
     # The simulation first, as it is quicker; then Tanny on the node's own models.
     default = (
-        "uv run pytest -x -q tests/test_members.py::test_a_candidate_counts_only_the_votes_of_members"
+        "uv run pytest -x -q tests/test_raft_cases.py"
+        " tests/test_members.py::test_a_candidate_counts_only_the_votes_of_members"
         " tests/test_members.py::test_a_node_drops_a_vote_request_from_a_server_not_a_member"
         " tests/test_members.py::test_a_leader_that_removed_itself_stands_until_the_change_commits"
         " tests/test_compaction.py::test_a_follower_takes_the_entries_past_its_snapshot_from_a_message_that_starts_before_it"

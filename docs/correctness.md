@@ -67,8 +67,9 @@ or in its snapshot.
 
 Members are entries too. `configs` says, for each entry, the members it
 names, and the node keeps the newest in `config`; a clause checks it is
-what scanning the log would give, so no step need scan it. Three more say
-that only a member stands for election, that a candidate leads by the
+what scanning the log would give, so no step need scan it. Four more say
+that only a member stands for election, that it stands only once a majority
+of its configuration would vote for it, that a candidate leads by the
 votes of a majority of its configuration and of no one else, and that a
 leader's configuration changes only by one member more, once its last
 change is committed and it has committed an entry of its own term. These
