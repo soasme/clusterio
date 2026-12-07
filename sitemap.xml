@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://clusterio.julin.ai/</loc></url>
+  <url><loc>https://clusterio.julin.ai/quickstart/</loc></url>
+  <url><loc>https://clusterio.julin.ai/data/</loc></url>
+  <url><loc>https://clusterio.julin.ai/transactions/</loc></url>
+  <url><loc>https://clusterio.julin.ai/sql/</loc></url>
+  <url><loc>https://clusterio.julin.ai/coordination/</loc></url>
+  <url><loc>https://clusterio.julin.ai/scheduling/</loc></url>
+  <url><loc>https://clusterio.julin.ai/futures/</loc></url>
+  <url><loc>https://clusterio.julin.ai/testing/</loc></url>
+  <url><loc>https://clusterio.julin.ai/configuration/</loc></url>
+  <url><loc>https://clusterio.julin.ai/embedding/</loc></url>
+  <url><loc>https://clusterio.julin.ai/consistency/</loc></url>
+  <url><loc>https://clusterio.julin.ai/examples/</loc></url>
+  <url><loc>https://clusterio.julin.ai/architecture/</loc></url>
+  <url><loc>https://clusterio.julin.ai/correctness/</loc></url>
+  <url><loc>https://clusterio.julin.ai/api/</loc></url>
+  <url><loc>https://clusterio.julin.ai/changelog/</loc></url>
+</urlset>

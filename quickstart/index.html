@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick start — ClusterIO</title>
+<meta name="description" content="Install ClusterIO, share a dict, then run the same script on three nodes.">
+<link rel="canonical" href="https://clusterio.julin.ai/quickstart/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ClusterIO">
+<meta property="og:title" content="Quick start — ClusterIO">
+<meta property="og:description" content="Install ClusterIO, share a dict, then run the same script on three nodes.">
+<meta property="og:url" content="https://clusterio.julin.ai/quickstart/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Quick start", "description": "Install ClusterIO, share a dict, then run the same script on three nodes.", "url": "https://clusterio.julin.ai/quickstart/", "codeRepository": "https://github.com/soasme/clusterio", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "version": "0.9.0", "author": {"@type": "Person", "name": "Ju Lin"}}</script>
+<script>(function(){try{var t=localStorage.getItem("clusterio-docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-root="../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <polygon points="12,7.5 16.5,15.5 7.5,15.5" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="12" cy="7.5" r="2" fill="var(--accent)"/><circle cx="16.5" cy="15.5" r="2" fill="var(--accent)"/>
+  <circle cx="7.5" cy="15.5" r="2" fill="var(--accent)"/>
+</svg><span>ClusterIO</span><span class="version-tag">0.9.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation"><a href="../index.html" class="active">Get Started</a><a href="../data/index.html">Guide</a><a href="../examples/index.html">Examples</a><a href="../architecture/index.html">Internals</a><a href="../api/index.html">Reference</a></nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/clusterio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar"><div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../index.html">ClusterIO</a></li><li><a href="../quickstart/index.html" class="active">Quick start</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Guide</div><ul class="nav-list"><li><a href="../data/index.html">Shared data</a></li><li><a href="../transactions/index.html">Transactions</a></li><li><a href="../sql/index.html">SQL</a></li><li><a href="../coordination/index.html">Coordination</a></li><li><a href="../scheduling/index.html">Scheduling</a></li><li><a href="../futures/index.html">Running tasks</a></li><li><a href="../testing/index.html">Testing your app</a></li><li><a href="../configuration/index.html">Configuration and CLI</a></li><li><a href="../embedding/index.html">Embedding</a></li><li><a href="../consistency/index.html">Consistency</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Examples</div><ul class="nav-list"><li><a href="../examples/index.html">Examples</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../architecture/index.html">Architecture</a></li><li><a href="../correctness/index.html">Correctness</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../api/index.html">API reference</a></li><li><a href="../changelog/index.html">Changelog</a></li></ul></div></nav>
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Get Started</div>
+      <h1>Quick start</h1>
+      <h2 id="install">Install<a class="anchor" href="#install" aria-label="Link to this section">#</a></h2>
+<div class="code-wrap"><div class="code-head"><span class="code-label">sh</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>pip install clusterio        <span class="tok-cmt"># or: uv add clusterio</span></code></pre></div>
+<p>ClusterIO needs Python 3.10 or later and runs on Linux and macOS.</p>
+<h2 id="one-node">One node<a class="anchor" href="#one-node" aria-label="Link to this section">#</a></h2>
+<p>With nothing configured, ClusterIO is a one-node cluster that keeps its data in <code>.clusterio/local</code>. Save this as <code>counter.py</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> os
+<span class="tok-kw">import</span> time
+
+<span class="tok-kw">import</span> <span class="tok-tt">clusterio</span>
+
+<span class="tok-dec">@clusterio.transaction</span>
+<span class="tok-kw">def</span> bump(name):
+    counts = <span class="tok-tt">clusterio</span>.<span class="tok-bi">dict</span>(<span class="tok-str">&quot;counts&quot;</span>)
+    counts[name] = counts.get(name, <span class="tok-num">0</span>) + <span class="tok-num">1</span>
+    <span class="tok-kw">return</span> counts[name]
+
+<span class="tok-kw">def</span> main(rounds=<span class="tok-num">3</span>):
+    node = os.environ.get(<span class="tok-str">&quot;CLUSTERIO_NODE&quot;</span>, <span class="tok-str">&quot;local&quot;</span>)
+    <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> <span class="tok-bi">range</span>(rounds):
+        <span class="tok-kw">try</span>:
+            <span class="tok-bi">print</span>(node, <span class="tok-str">&quot;counts visit&quot;</span>, bump(<span class="tok-str">&quot;home&quot;</span>))
+        <span class="tok-kw">except</span> <span class="tok-tt">clusterio</span>.<span class="tok-tt">Unavailable</span>:
+            <span class="tok-bi">print</span>(node, <span class="tok-str">&quot;waits for a majority of the nodes&quot;</span>)
+        time.sleep(<span class="tok-num">1</span>)
+
+<span class="tok-kw">if</span> __name__ == <span class="tok-str">&quot;__main__&quot;</span>:
+    main()</code></pre></div>
+<div class="code-wrap"><div class="code-head"><span class="code-label">sh</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-prompt">$ </span>python counter.py
+local counts visit 1
+local counts visit 2
+local counts visit 3
+<span class="tok-prompt">$ </span>python counter.py
+local counts visit 4
+...</code></pre></div>
+<p>The count survives because the node's log and state are on disk. <code>bump</code> is a <a href="../transactions/index.html">transaction</a>: it reads and writes as one step, so two processes bumping at once never lose a visit.</p>
+<h2 id="three-nodes">Three nodes<a class="anchor" href="#three-nodes" aria-label="Link to this section">#</a></h2>
+<p>Now run the same file as three nodes. Each node needs its name and the address of every node, itself included. Open three terminals:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">sh</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-prompt">$ </span>export CLUSTERIO_PEERS=a=127.0.0.1:7001,b=127.0.0.1:7002,c=127.0.0.1:7003
+<span class="tok-prompt">$ </span>CLUSTERIO_NODE=a clusterio run counter.py:main     <span class="tok-cmt"># terminal 1</span>
+<span class="tok-prompt">$ </span>CLUSTERIO_NODE=b clusterio run counter.py:main     <span class="tok-cmt"># terminal 2</span>
+<span class="tok-prompt">$ </span>CLUSTERIO_NODE=c clusterio run counter.py:main     <span class="tok-cmt"># terminal 3</span></code></pre></div>
+<p><code>clusterio run</code> starts the node, calls <code>main()</code>, and stops the node when <code>main</code> returns. Until a second node is up, <code>a</code> has no majority and waits. Then the three nodes count one counter between them:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>a counts visit 1
+b counts visit 2
+c counts visit 3
+a counts visit 4
+...</code></pre></div>
+<p>On real hosts, put each host's address in <code>CLUSTERIO_PEERS</code> instead of <code>127.0.0.1</code>. The code did not change: where the cluster is lives in the environment, not in the program. See <a href="../configuration/index.html">Configuration and CLI</a>.</p>
+<h2 id="three-nodes-in-one-process">Three nodes in one process<a class="anchor" href="#three-nodes-in-one-process" aria-label="Link to this section">#</a></h2>
+<p>For tests and experiments, make the nodes yourself with <a href="../embedding/index.html"><code>Cluster</code></a>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> tempfile
+<span class="tok-kw">import</span> time
+
+<span class="tok-kw">from</span> <span class="tok-tt">clusterio</span> <span class="tok-kw">import</span> <span class="tok-tt">Cluster</span>
+
+peers = {<span class="tok-str">&quot;a&quot;</span>: <span class="tok-str">&quot;127.0.0.1:17101&quot;</span>, <span class="tok-str">&quot;b&quot;</span>: <span class="tok-str">&quot;127.0.0.1:17102&quot;</span>, <span class="tok-str">&quot;c&quot;</span>: <span class="tok-str">&quot;127.0.0.1:17103&quot;</span>}
+<span class="tok-kw">with</span> tempfile.TemporaryDirectory() <span class="tok-kw">as</span> data:
+    nodes = [<span class="tok-tt">Cluster</span>(node=n, peers=peers, data=<span class="tok-str">f&quot;{data}/{n}&quot;</span>) <span class="tok-kw">for</span> n <span class="tok-kw">in</span> peers]
+    <span class="tok-kw">try</span>:
+        nodes[<span class="tok-num">0</span>].<span class="tok-bi">dict</span>(<span class="tok-str">&quot;greetings&quot;</span>)[<span class="tok-str">&quot;en&quot;</span>] = <span class="tok-str">&quot;hello&quot;</span>
+        <span class="tok-kw">while</span> <span class="tok-str">&quot;en&quot;</span> <span class="tok-kw">not</span> <span class="tok-kw">in</span> nodes[<span class="tok-num">2</span>].<span class="tok-bi">dict</span>(<span class="tok-str">&quot;greetings&quot;</span>):
+            time.sleep(<span class="tok-num">0.01</span>)            <span class="tok-cmt"># a read is local: c sees the write once it is replicated</span>
+        <span class="tok-bi">print</span>(nodes[<span class="tok-num">2</span>].<span class="tok-bi">dict</span>(<span class="tok-str">&quot;greetings&quot;</span>)[<span class="tok-str">&quot;en&quot;</span>])
+    <span class="tok-kw">finally</span>:
+        <span class="tok-kw">for</span> node <span class="tok-kw">in</span> nodes:
+            node.close()</code></pre></div>
+<h2 id="next">Next<a class="anchor" href="#next" aria-label="Link to this section">#</a></h2>
+<ul><li><a href="../data/index.html">Shared data</a>: what a <code>dict</code>, a <code>list</code> and a file can hold.</li><li><a href="../transactions/index.html">Transactions</a>: the tool that makes coordination easy.</li><li><a href="../examples/index.html">Examples</a>: complete applications.</li></ul>
+      <nav class="page-pager" aria-label="Page pagination"><a class="pager-link" href="../index.html">&larr; ClusterIO</a><a class="pager-link" href="../data/index.html">Shared data &rarr;</a></nav>
+    </article>
+  </main>
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#install">Install</a></li><li><a href="#one-node">One node</a></li><li><a href="#three-nodes">Three nodes</a></li><li><a href="#three-nodes-in-one-process">Three nodes in one process</a></li><li><a href="#next">Next</a></li></ul></aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap"><input class="search-input" id="search-input" type="search" placeholder="Search the documentation..." autocomplete="off"></div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

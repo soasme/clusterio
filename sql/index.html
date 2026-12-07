@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQL — ClusterIO</title>
+<meta name="description" content="clusterio.sqlite3: the sqlite3 module, with a database every node shares.">
+<link rel="canonical" href="https://clusterio.julin.ai/sql/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ClusterIO">
+<meta property="og:title" content="SQL — ClusterIO">
+<meta property="og:description" content="clusterio.sqlite3: the sqlite3 module, with a database every node shares.">
+<meta property="og:url" content="https://clusterio.julin.ai/sql/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "SQL", "description": "clusterio.sqlite3: the sqlite3 module, with a database every node shares.", "url": "https://clusterio.julin.ai/sql/", "codeRepository": "https://github.com/soasme/clusterio", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "version": "0.9.0", "author": {"@type": "Person", "name": "Ju Lin"}}</script>
+<script>(function(){try{var t=localStorage.getItem("clusterio-docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-root="../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <polygon points="12,7.5 16.5,15.5 7.5,15.5" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="12" cy="7.5" r="2" fill="var(--accent)"/><circle cx="16.5" cy="15.5" r="2" fill="var(--accent)"/>
+  <circle cx="7.5" cy="15.5" r="2" fill="var(--accent)"/>
+</svg><span>ClusterIO</span><span class="version-tag">0.9.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation"><a href="../index.html">Get Started</a><a href="../data/index.html" class="active">Guide</a><a href="../examples/index.html">Examples</a><a href="../architecture/index.html">Internals</a><a href="../api/index.html">Reference</a></nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/clusterio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar"><div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../index.html">ClusterIO</a></li><li><a href="../quickstart/index.html">Quick start</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Guide</div><ul class="nav-list"><li><a href="../data/index.html">Shared data</a></li><li><a href="../transactions/index.html">Transactions</a></li><li><a href="../sql/index.html" class="active">SQL</a></li><li><a href="../coordination/index.html">Coordination</a></li><li><a href="../scheduling/index.html">Scheduling</a></li><li><a href="../futures/index.html">Running tasks</a></li><li><a href="../testing/index.html">Testing your app</a></li><li><a href="../configuration/index.html">Configuration and CLI</a></li><li><a href="../embedding/index.html">Embedding</a></li><li><a href="../consistency/index.html">Consistency</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Examples</div><ul class="nav-list"><li><a href="../examples/index.html">Examples</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../architecture/index.html">Architecture</a></li><li><a href="../correctness/index.html">Correctness</a></li></ul></div><div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../api/index.html">API reference</a></li><li><a href="../changelog/index.html">Changelog</a></li></ul></div></nav>
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Guide</div>
+      <h1>SQL</h1>
+      <p><code>clusterio.sqlite3</code> is the <code>sqlite3</code> module with the cluster's database behind it. Every node holds a copy, in the same SQLite file as the rest of its data, and every node sees the same tables.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> <span class="tok-tt">clusterio</span> <span class="tok-kw">import</span> sqlite3
+
+db = sqlite3.connect()
+db.execute(<span class="tok-str">&quot;CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT UNIQUE, lang TEXT)&quot;</span>)
+cur = db.execute(<span class="tok-str">&quot;INSERT INTO users (name, lang) VALUES (?, ?)&quot;</span>, (<span class="tok-str">&quot;ada&quot;</span>, <span class="tok-str">&quot;python&quot;</span>))
+<span class="tok-bi">print</span>(cur.lastrowid)
+db.executemany(<span class="tok-str">&quot;INSERT INTO users (name, lang) VALUES (:name, :lang)&quot;</span>, [{<span class="tok-str">&quot;name&quot;</span>: <span class="tok-str">&quot;grace&quot;</span>, <span class="tok-str">&quot;lang&quot;</span>: <span class="tok-str">&quot;cobol&quot;</span>}])
+<span class="tok-kw">for</span> name, lang <span class="tok-kw">in</span> db.execute(<span class="tok-str">&quot;SELECT name, lang FROM users ORDER BY id&quot;</span>):
+    <span class="tok-bi">print</span>(name, lang)</code></pre></div>
+<p><code>connect()</code> takes no file name: the database is the cluster's, one for all. <code>connect(cluster=c)</code> uses a <a href="../embedding/index.html"><code>Cluster</code></a> of your own.</p>
+<h2 id="writes-go-through-the-log-reads-stay-here">Writes go through the log, reads stay here<a class="anchor" href="#writes-go-through-the-log-reads-stay-here" aria-label="Link to this section">#</a></h2>
+<p>A statement that writes is an entry of the log, its text and its parameters. Every node runs it, in log order, as it runs a <a href="../transactions/index.html">transaction</a>, and <code>execute</code> returns once this node has run it. A statement that only reads runs on this node's copy, with no network round trip, and may lag writes made through other nodes, as a read of a <code>clusterio.dict</code> may: call <code>clusterio.sync()</code> first to see them all.</p>
+<p>Each call to <code>execute</code>, <code>executemany</code> and <code>executescript</code> is one transaction already, applied whole or not at all: a script that fails halfway leaves nothing behind, and neither does an <code>executemany</code>. So the connection is in autocommit mode, as <code>sqlite3.connect(isolation_level=None)</code> is, and <code>commit()</code> and <code>rollback()</code> have nothing to do.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> <span class="tok-tt">clusterio</span> <span class="tok-kw">import</span> sqlite3
+
+db = sqlite3.connect()
+db.executescript(<span class="tok-str">&quot;&quot;&quot;
+    CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, balance INT CHECK (balance &gt;= 0));
+    INSERT OR IGNORE INTO accounts VALUES (&#x27;a&#x27;, 10), (&#x27;b&#x27;, 0);
+&quot;&quot;&quot;</span>)
+<span class="tok-kw">try</span>:
+    db.executescript(<span class="tok-str">&quot;&quot;&quot;
+        UPDATE accounts SET balance = balance + 50 WHERE name = &#x27;b&#x27;;
+        UPDATE accounts SET balance = balance - 50 WHERE name = &#x27;a&#x27;;
+    &quot;&quot;&quot;</span>)
+<span class="tok-kw">except</span> sqlite3.IntegrityError:
+    <span class="tok-bi">print</span>(<span class="tok-str">&quot;refused: neither update happened&quot;</span>)
+<span class="tok-bi">print</span>(db.execute(<span class="tok-str">&quot;SELECT * FROM accounts ORDER BY name&quot;</span>).fetchall())   <span class="tok-cmt"># [(&#x27;a&#x27;, 10), (&#x27;b&#x27;, 0)]</span></code></pre></div>
+<p>Errors are <code>sqlite3</code>'s own classes, so <code>except sqlite3.IntegrityError</code> works as it does on one disk. Foreign keys are enforced, as if every connection had run <code>PRAGMA foreign_keys = ON</code>: a <code>REFERENCES</code> clause holds, and <code>ON DELETE CASCADE</code> cascades, on every node.</p>
+<h2 id="read-decide-and-write-as-one-step">Read, decide and write as one step<a class="anchor" href="#read-decide-and-write-as-one-step" aria-label="Link to this section">#</a></h2>
+<p>Between a <code>SELECT</code> on one node and an <code>UPDATE</code> after it, another node can write. Put the two in a transaction: SQL inside one runs on the entry being applied, on every node, and sees the writes made before it in the same transaction.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> <span class="tok-tt">clusterio</span>
+<span class="tok-kw">from</span> <span class="tok-tt">clusterio</span> <span class="tok-kw">import</span> sqlite3
+
+<span class="tok-dec">@clusterio.transaction</span>
+<span class="tok-kw">def</span> transfer(source, dest, amount):
+    db = sqlite3.connect()
+    (balance,) = db.execute(<span class="tok-str">&quot;SELECT balance FROM accounts WHERE name = ?&quot;</span>, (source,)).fetchone()
+    <span class="tok-kw">if</span> balance &lt; amount:
+        <span class="tok-kw">return</span> <span class="tok-kw">False</span>
+    db.execute(<span class="tok-str">&quot;UPDATE accounts SET balance = balance - ? WHERE name = ?&quot;</span>, (amount, source))
+    db.execute(<span class="tok-str">&quot;UPDATE accounts SET balance = balance + ? WHERE name = ?&quot;</span>, (amount, dest))
+    <span class="tok-kw">return</span> <span class="tok-kw">True</span>
+
+db = sqlite3.connect()
+db.execute(<span class="tok-str">&quot;CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, balance INT)&quot;</span>)
+db.execute(<span class="tok-str">&quot;INSERT OR IGNORE INTO accounts VALUES (&#x27;a&#x27;, 10), (&#x27;b&#x27;, 0)&quot;</span>)
+<span class="tok-bi">print</span>(transfer(<span class="tok-str">&quot;a&quot;</span>, <span class="tok-str">&quot;b&quot;</span>, <span class="tok-num">7</span>), transfer(<span class="tok-str">&quot;a&quot;</span>, <span class="tok-str">&quot;b&quot;</span>, <span class="tok-num">7</span>))   <span class="tok-cmt"># True False</span></code></pre></div>
+<p>A transaction may catch an error from its SQL and go on: the call that raised changed nothing. The transaction's result must be a JSON value, so return rows, not a cursor.</p>
+<h2 id="every-node-computes-the-same">Every node computes the same<a class="anchor" href="#every-node-computes-the-same" aria-label="Link to this section">#</a></h2>
+<p>A write runs on every node, so each must get the same result from it. What SQLite would compute differently on each node is made the same, or refused where a statement writes and in a transaction:</p>
+<div class="table-wrap"><table><thead><tr><th>SQL</th><th>On every node</th></tr></thead><tbody><tr><td><code>random()</code>, <code>randomblob(n)</code></td><td>The same numbers, drawn from the entry's place in the log</td></tr><tr><td><code>&#x27;now&#x27;</code>, <code>CURRENT_TIMESTAMP</code>, <code>date()</code> with no time</td><td>The entry's time, as <code>clusterio.now()</code> gives it, to the millisecond</td></tr><tr><td><code>&#x27;localtime&#x27;</code>, <code>&#x27;utc&#x27;</code></td><td>Refused: each node has its own time zone</td></tr><tr><td><code>last_insert_rowid()</code>, <code>total_changes()</code>, <code>sqlite_version()</code></td><td>Refused: use <code>RETURNING</code>, or <code>cursor.lastrowid</code></td></tr></tbody></table></div>
+<p>This holds wherever SQLite calls them, in a column's default or a trigger as in a statement. A read on this node's copy is not a write: there, <code>datetime(&#x27;now&#x27;)</code> is this node's clock.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> <span class="tok-tt">clusterio</span> <span class="tok-kw">import</span> sqlite3
+
+db = sqlite3.connect()
+db.execute(<span class="tok-str">&quot;&quot;&quot;CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    token BLOB DEFAULT (randomblob(8)),
+    at TEXT DEFAULT CURRENT_TIMESTAMP,
+    what TEXT)&quot;&quot;&quot;</span>)
+<span class="tok-bi">print</span>(db.execute(<span class="tok-str">&quot;INSERT INTO events (what) VALUES (?) RETURNING id, at&quot;</span>, (<span class="tok-str">&quot;deploy&quot;</span>,)).fetchone())</code></pre></div>
+<p>Random numbers from the log are the same on every node, and so anyone who can read the log can know them: make secrets with <code>secrets</code> and pass them in.</p>
+<h2 id="what-is-not-supported">What is not supported<a class="anchor" href="#what-is-not-supported" aria-label="Link to this section">#</a></h2>
+<p>Some statements are about one node's connection or file. They raise <code>sqlite3.NotSupportedError</code>:</p>
+<ul><li><code>BEGIN</code>, <code>COMMIT</code>, <code>ROLLBACK</code> and <code>SAVEPOINT</code>: each call is a transaction already.</li><li><code>ATTACH</code>, <code>DETACH</code> and <code>VACUUM</code>.</li><li>Temporary tables, views, indexes and triggers.</li><li>Pragmas, but for those that read the schema (<code>table_info</code>, <code>table_xinfo</code>, <code>table_list</code>, <code>index_list</code>, <code>index_info</code>, <code>index_xinfo</code>, <code>foreign_key_list</code>, <code>foreign_key_check</code>) and <code>user_version</code>, which a migration may read and set.</li><li>Virtual tables but FTS3, FTS4, FTS5 and R*Tree, and <code>dbstat</code>.</li><li>A write that leaves a table at the largest rowid, 2⁶³ - 1, or AUTOINCREMENT at the largest number: SQLite would then pick the next rowid at random, each node its own, or fail as if the disk were full.</li><li>clusterio's own tables, which share the file: <code>meta</code>, <code>log</code>, <code>writers</code>, <code>requests</code>, <code>dicts</code>, <code>lists</code> and <code>files</code>, and any name that starts with <code>clusterio</code>. <code>sqlite_master</code> lists them; name yours otherwise.</li></ul>
+<p>The connection takes <code>str</code>, <code>int</code>, <code>float</code>, <code>bytes</code> and <code>None</code>, as <code>sqlite3</code> does without adapters, and a sequence for <code>?</code> parameters or a dict for named ones. Each statement reads all its rows when it runs, so a cursor holds them, and <code>row_factory</code>, <code>create_function</code> and the rest of a connection's settings are not there.</p>
+<h2 id="rules">Rules<a class="anchor" href="#rules" aria-label="Link to this section">#</a></h2>
+<ul><li><strong>Every node runs the same SQLite.</strong> Another version may compute a statement differently; <code>sqlite3.sqlite_version</code> says which a node runs. Upgrade every node to a version of clusterio with <code>clusterio.sqlite3</code> before using it.</li><li><strong>A statement does not wait.</strong> It runs while the log waits for it, as a transaction does: keep each short, and split a large migration into calls of a few thousand rows.</li></ul>
+      <nav class="page-pager" aria-label="Page pagination"><a class="pager-link" href="../transactions/index.html">&larr; Transactions</a><a class="pager-link" href="../coordination/index.html">Coordination &rarr;</a></nav>
+    </article>
+  </main>
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#writes-go-through-the-log-reads-stay-here">Writes go through the log, reads stay here</a></li><li><a href="#read-decide-and-write-as-one-step">Read, decide and write as one step</a></li><li><a href="#every-node-computes-the-same">Every node computes the same</a></li><li><a href="#what-is-not-supported">What is not supported</a></li><li><a href="#rules">Rules</a></li></ul></aside>
+</div>
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap"><input class="search-input" id="search-input" type="search" placeholder="Search the documentation..." autocomplete="off"></div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

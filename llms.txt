@@ -1,0 +1,29 @@
+# ClusterIO
+
+> Build distributed applications with the Python you know.
+
+Everything in one file: [https://clusterio.julin.ai/llms-full.txt](https://clusterio.julin.ai/llms-full.txt)
+
+## Agent skill
+
+- [ClusterIO skill](https://clusterio.julin.ai/skills/clusterio/SKILL.md): how to build with ClusterIO, for coding agents
+
+## Documentation
+
+- [ClusterIO](https://clusterio.julin.ai/index.md): Build distributed applications with the Python you know.
+- [Quick start](https://clusterio.julin.ai/quickstart.md): Install ClusterIO, share a dict, then run the same script on three nodes.
+- [Shared data](https://clusterio.julin.ai/data.md): dict, list and files that every node of the cluster shares.
+- [Transactions](https://clusterio.julin.ai/transactions.md): Functions that run atomically on every node, in log order, and clusterio.now().
+- [SQL](https://clusterio.julin.ai/sql.md): clusterio.sqlite3: the sqlite3 module, with a database every node shares.
+- [Coordination](https://clusterio.julin.ai/coordination.md): Lock, Semaphore, Event, Barrier, Queue and Set, as threading and queue have them, across the cluster.
+- [Scheduling](https://clusterio.julin.ai/scheduling.md): Jobs on a schedule, as the schedule library and APScheduler have them, each run once on one node.
+- [Running tasks](https://clusterio.julin.ai/futures.md): clusterio.executor: concurrent.futures with the cluster's nodes as workers.
+- [Testing your app](https://clusterio.julin.ai/testing.md): clusterio.testing and pytest fixtures: a cluster in a test, its nodes stopped and cut off at will.
+- [Configuration and CLI](https://clusterio.julin.ai/configuration.md): CLUSTERIO_NODE, CLUSTERIO_PEERS, CLUSTERIO_DATA and clusterio run.
+- [Embedding](https://clusterio.julin.ai/embedding.md): Cluster: choose the configuration in code, or run several nodes in one process.
+- [Consistency](https://clusterio.julin.ai/consistency.md): What a write and a read guarantee, and what happens without a majority.
+- [Examples](https://clusterio.julin.ai/examples.md): An etcd-like key-value server, a work queue and a cron scheduler.
+- [Architecture](https://clusterio.julin.ai/architecture.md): Raft over TCP, a SQLite log and state machine, and a background thread.
+- [Correctness](https://clusterio.julin.ai/correctness.md): The Raft spec, its five safety properties, and the layers of tests.
+- [API reference](https://clusterio.julin.ai/api.md): Every public function and class of ClusterIO.
+- [Changelog](https://clusterio.julin.ai/changelog/): What changed in each release.

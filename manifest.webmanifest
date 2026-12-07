@@ -1,0 +1,16 @@
+{
+  "name": "ClusterIO",
+  "short_name": "ClusterIO",
+  "description": "Build distributed applications with the Python you know.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#ffffff",
+  "theme_color": "#4338ca",
+  "icons": [
+    {
+      "src": "/assets/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
