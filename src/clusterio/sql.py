@@ -538,6 +538,8 @@ def run(conn: sqlite3.Connection, reserved: frozenset[str], statements: list[tup
                     raise _outcome(sqlite3.NotSupportedError(policy.refused)) from None
                 if entry.refused is not None:
                     raise _outcome(sqlite3.NotSupportedError(entry.refused)) from None
+                if str(e).startswith("cannot VACUUM"):  # SQLite says so before the authorizer is asked
+                    raise _outcome(sqlite3.NotSupportedError(REFUSED_ACTIONS[sqlite3.SQLITE_ATTACH])) from None
                 if is_fault(e):
                     entry.faults.append(e)
                     raise
@@ -550,10 +552,12 @@ def run(conn: sqlite3.Connection, reserved: frozenset[str], statements: list[tup
                 rowcount = max(rowcount, 0) + cursor.rowcount
             lastrowid = cursor.lastrowid if is_insert(sql) and cursor.rowcount > 0 else None
     except BaseException:
-        conn.execute("ROLLBACK TO clusterio_sql")
+        if conn.in_transaction:  # else SQLite rolled it all back, on a fault, which is raised
+            conn.execute("ROLLBACK TO clusterio_sql")
         raise
     finally:
-        conn.execute("RELEASE clusterio_sql")
+        if conn.in_transaction:
+            conn.execute("RELEASE clusterio_sql")
     return Result(rows, description, rowcount, lastrowid)
 
 

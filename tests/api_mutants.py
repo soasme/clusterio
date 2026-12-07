@@ -45,6 +45,7 @@ MORE = ["tests/test_more_stdlib.py"]
 FUTURES = ["tests/test_futures.py"]
 TESTING = ["tests/test_testing.py"]
 SQLITE = ["tests/test_sqlite3.py"]
+DISK = ["tests/test_disk.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
     "a node claims a run of another's job": (
@@ -331,6 +332,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "if size > BATCH_BYTES:",
         RAFT,
     ),
+    "a busy leader's heartbeat never comes": (
+        "replica.py",
+        '        if node.role == "leader" and sent_to >= set(raft.targets(self.id, self.members, node.learners)):',
+        "        if sent_to:",
+        WIRE,
+    ),
     "frames from another cluster are taken": (
         "net.py",
         'if message.get("cluster") != self.cluster:',
@@ -368,6 +375,12 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "replica.py",
         "        if self.now - transfer.sent < RESEND:",
         "        if transfer.sent > float('-inf') and transfer.offset > 0:",
+        COMPACTION,
+    ),
+    "a follower is sent again a snapshot it holds": (
+        "replica.py",
+        "transfer.term != node.term or transfer.snapshot.index < node.next_index[peer]:",
+        "transfer.term != node.term:",
         COMPACTION,
     ),
     "a snapshot is installed without its log": (
@@ -605,6 +618,31 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "store.py",
         "        if statements.faults:\n            raise statements.faults[0]\n",
         "",
+        SQLITE,
+    ),
+    "a fault a transaction catches is applied as its outcome": (
+        "store.py",
+        "        if entry is not None and sql.is_fault(e):\n",
+        "        if False:\n",
+        DISK,
+    ),
+    "the store rolls back what SQLite rolled back already": (
+        "store.py",
+        "            if self.conn.in_transaction:  # a full disk, among others, has SQLite roll it back itself\n"
+        '                self.conn.execute("ROLLBACK")\n',
+        '            self.conn.execute("ROLLBACK")\n',
+        DISK,
+    ),
+    "foreign keys are not enforced": (
+        "store.py",
+        '        self.conn.execute("PRAGMA foreign_keys = ON")\n',
+        "",
+        SQLITE,
+    ),
+    "VACUUM fails as SQLite's own error": (
+        "sql.py",
+        '                if str(e).startswith("cannot VACUUM"):',
+        "                if False:",
         SQLITE,
     ),
     "a write may leave the largest rowid": (

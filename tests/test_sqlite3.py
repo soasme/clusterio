@@ -574,3 +574,173 @@ def test_sql_survives_a_restart(tmp_path: Path) -> None:
         before = database(c)
     with Cluster(data=tmp_path) as c:
         assert database(c) == before
+
+
+# What dqlite's gateway and client tests check of one node's SQL (canonical/dqlite, test/unit/test_gateway.c and
+# test/integration/test_client.c), as clusterio.sqlite3 has it.
+
+
+def test_a_statement_takes_as_many_parameters_as_sqlite_does(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE test (n INT)")
+    db.executemany("INSERT INTO test VALUES (?)", [(k,) for k in range(1000)])
+    where = f"n IN ({', '.join(['?'] * 999)})"
+    assert db.execute(f"SELECT count(*) FROM test WHERE {where}", list(range(999))).fetchone() == (999,)
+    assert db.execute(f"DELETE FROM test WHERE {where}", list(range(999))).rowcount == 999
+    named = {f"p{k}": k for k in range(999, 1000)}
+    assert db.execute("SELECT count(*) FROM test WHERE n = :p999", named).fetchone() == (1,)
+    too_many = f"n IN ({', '.join(['?'] * 40000)})"
+    for sql_ in (f"SELECT * FROM test WHERE {too_many}", f"DELETE FROM test WHERE {too_many}"):
+        with pytest.raises(sqlite3.OperationalError, match="too many SQL variables"):
+            db.execute(sql_, list(range(40000)))
+
+
+def test_a_script_of_ten_thousand_statements_runs_each(db: sqlite3.Connection) -> None:
+    db.executescript("CREATE TABLE IF NOT EXISTS test (n INT);" * 10000 + "INSERT INTO test (n) VALUES (17);")
+    cur = db.execute("SELECT n FROM test")
+    assert [d[0] for d in cur.description] == ["n"] and cur.fetchall() == [(17,)]
+
+
+def test_null_comes_back_null_whatever_the_declared_type(db: sqlite3.Connection) -> None:
+    types = ["INTEGER", "TEXT", "REAL", "BLOB", "BOOLEAN", "DATETIME", "DATE", "TIMESTAMP"]
+    db.execute(f"CREATE TABLE t ({', '.join(f'c{k} {t}' for k, t in enumerate(types))})")
+    db.execute(f"INSERT INTO t VALUES ({', '.join(['NULL'] * len(types))})")
+    db.execute(f"INSERT INTO t VALUES ({', '.join(['?'] * len(types))})", [None] * len(types))
+    assert db.execute("SELECT * FROM t").fetchall() == [(None,) * len(types)] * 2
+
+
+def test_a_huge_row_is_written_and_replaced_whole(cluster: Cluster, db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE model (key TEXT, value TEXT, UNIQUE (key))")
+    huge = "A" * 20_000_000
+    literal = f"INSERT OR REPLACE INTO model (key, value) VALUES ('my-key-1', '{huge}')"
+    for _ in range(2):
+        db.execute(literal)
+        db.execute("INSERT OR REPLACE INTO model VALUES (?, ?)", ("my-key-2", huge.encode()))
+    rows = db.execute("SELECT key, length(value), typeof(value) FROM model ORDER BY key").fetchall()
+    assert rows == [("my-key-1", 20_000_000, "text"), ("my-key-2", 20_000_000, "blob")]
+    length = cluster.status()["log_length"]
+    with pytest.raises(ValueError, match="over clusterio's limit"):
+        db.execute("INSERT INTO model VALUES ('too big', ?)", ("A" * 70_000_000,))
+    assert cluster.status()["log_length"] == length  # refused before it reached the log
+
+
+def test_returning_rows_and_a_returning_write_that_fails_writes_nothing(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE test (n INT)")
+    db.execute("CREATE UNIQUE INDEX test_n ON test (n)")
+    assert db.execute("INSERT INTO test (n) VALUES (123) RETURNING n").fetchall() == [(123,)]
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed: test.n"):
+        db.execute("INSERT INTO test (n) VALUES (124), (123) RETURNING n")
+    assert db.execute("SELECT n FROM test").fetchall() == [(123,)]
+    big = db.execute(
+        "INSERT INTO test (n) WITH RECURSIVE seq(k) AS (SELECT 1000 UNION ALL SELECT k + 1 FROM seq WHERE k < 10999)"
+        " SELECT k FROM seq RETURNING n"
+    ).fetchall()
+    assert big == [(k,) for k in range(1000, 11000)]
+
+
+def test_a_query_of_many_rows_gives_them_all_in_order(db: sqlite3.Connection) -> None:
+    cur = db.execute(
+        "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?) SELECT * FROM seq", (100_000,)
+    )
+    assert cur.description[0][0] == "n"
+    assert cur.fetchmany(3) == [(1,), (2,), (3,)]
+    rest = cur.fetchall()
+    assert len(rest) == 99_997 and rest[-1] == (100_000,)
+
+
+@pytest.mark.parametrize("empty", ["", " -- This is a comment", "  ;  ", "/* only */ ;;"])
+def test_an_empty_statement_does_nothing(cluster: Cluster, db: sqlite3.Connection, empty: str) -> None:
+    length = cluster.status()["log_length"]
+    for cur in (db.execute(empty), db.executescript(empty), db.executemany(empty, [()])):
+        assert (cur.fetchall(), cur.description) == ([], None)
+    assert cluster.status()["log_length"] == length
+
+
+def test_a_comment_after_a_statement_is_no_second_statement(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE test (n INT); /* comment */")
+    db.execute("INSERT INTO test VALUES (1); -- comment")
+    assert db.execute("SELECT n FROM test; ").fetchall() == [(1,)]
+    for two in ("SELECT * FROM test; SELECT (n) FROM test", "INSERT INTO test VALUES (2); SELECT 1"):
+        with pytest.raises(sqlite3.ProgrammingError, match="one statement"):
+            db.execute(two)
+    assert db.execute("SELECT n FROM test").fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize(
+    "vacuum",
+    [" VACUUM \r\t\n ", " VACUUM \r\t\n main \t\n", " VACUUM 'main'", ' VACUUM "main"', "VACUUM INTO 'copy.db'"],
+)
+def test_vacuum_is_refused_however_it_is_written(db: sqlite3.Connection, vacuum: str) -> None:
+    db.execute("CREATE TABLE test (n INTEGER PRIMARY KEY)")
+    db.execute("INSERT INTO test VALUES (1)")
+    with pytest.raises(sqlite3.NotSupportedError, match="VACUUM"):
+        db.execute(vacuum)
+    with pytest.raises(sqlite3.NotSupportedError, match="VACUUM"):
+        db.executescript(f"INSERT INTO test VALUES (2); {vacuum}")
+    assert db.execute("SELECT n FROM test").fetchall() == [(1,)]
+
+
+def test_foreign_keys_hold_and_cascade(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE a (id INTEGER PRIMARY KEY NOT NULL)")
+    db.execute("CREATE TABLE b (id INTEGER PRIMARY KEY NOT NULL, a_id NOT NULL REFERENCES a (id) ON DELETE CASCADE)")
+    db.execute("INSERT INTO a (id) VALUES (1), (2)")
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+        db.execute("INSERT INTO b (id, a_id) VALUES (1, 10)")
+    db.execute("INSERT INTO b (a_id) VALUES (1), (1), (2)")
+    db.execute("DELETE FROM a WHERE id = 1")
+    assert db.execute("SELECT a_id FROM b").fetchall() == [(2,)]
+    assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_a_large_table_definition_needs_no_pragma(db: sqlite3.Connection) -> None:
+    with pytest.raises(sqlite3.NotSupportedError, match="auto_vacuum"):
+        db.executescript("PRAGMA auto_vacuum = FULL")
+    comments = "".join(f" -- line {k} of a definition big enough for an overflow page\n" for k in range(100))
+    db.execute(f"CREATE TABLE IF NOT EXISTS test (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT{comments})")
+    db.executemany("INSERT INTO test DEFAULT VALUES", [()] * 100)
+    assert db.execute("SELECT max(id) FROM test").fetchone() == (100,)
+
+
+def test_a_check_constraint_says_what_failed(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE test (id CHECK (id <> 2))")
+    with pytest.raises(sqlite3.IntegrityError, match=r"CHECK constraint failed: id <> 2"):
+        db.execute("INSERT INTO test VALUES (?)", (2,))
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        ["sql_execute", "SELECT ?", 1],
+        ["sql_execute", "SELECT ?", [[1]]],
+        ["sql_execute", "SELECT ?", [{"blob": "not base64!"}]],
+        ["sql_execute", "SELECT ?", [{"float": "1e999"}]],
+        ["sql_execute", "SELECT ?", [{"what": 1}]],
+        ["sql_execute", 5, []],
+        ["sql_executemany", "SELECT ?", [1]],
+        ["sql_executescript", ["SELECT 1"]],
+        ["sql_execute", "SELECT 1"],
+        ["sql_nothing", "SELECT 1"],
+    ],
+)
+def test_a_malformed_entry_fails_alike_on_every_node_and_the_log_goes_on(tmp_path: Path, op: list[Any]) -> None:
+    outcomes = []
+    for k in range(2):
+        s = Store(str(tmp_path / f"{k}.db"))
+        [outcome] = s.apply(1, [json.dumps({"id": "r1", "now": 1, "op": op})])
+        [after] = s.apply(2, [entry("r2", "sql_execute", "CREATE TABLE t (x)", [])])
+        assert outcome.error is not None and after.error is None and s.meta("applied") == 2
+        outcomes.append(outcome.error)
+        s.close()
+    assert outcomes[0] == outcomes[1]
+
+
+def test_a_snapshot_of_the_database_is_whole_and_sound(
+    cluster: Cluster, db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    db.execute("CREATE TABLE test (n INT, data BLOB)")
+    db.execute("INSERT INTO test (n, data) VALUES (1, randomblob(256))")
+    path = str(tmp_path / "dump.db")
+    cluster.store.export_snapshot(path)
+    copy = stdlib_sqlite3.connect(path)
+    assert copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+    assert dump(copy) == database(cluster)
+    copy.close()

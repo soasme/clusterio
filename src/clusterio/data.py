@@ -41,16 +41,14 @@ _MISSING = object()
 
 
 def _read(cluster: Getter, query: Callable[..., Any], *args: Any) -> Any:
-    current = store.applying()
-    if current is not None:
-        return query(current[0], *args)
+    if store.applying() is not None:
+        return store.in_entry(query, *args)
     return cluster().read(query, *args)
 
 
 def _write(cluster: Getter, op: str, *args: Any) -> Any:
-    current = store.applying()
-    if current is not None:
-        return store.OPS[op](current[0], *args)
+    if store.applying() is not None:
+        return store.in_entry(store.OPS[op], *args)
     return cluster().write(op, *args)
 
 

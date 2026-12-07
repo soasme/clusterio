@@ -36,6 +36,8 @@ log = logging.getLogger("clusterio")
 
 # The fields of each message a node receives, and their types; a count is an int of at least 0.
 FIELDS: dict[str, dict[str, type]] = {
+    "request_pre_vote": {"term": int, "source": str, "last_log_term": int, "last_log_index": int},
+    "pre_vote": {"term": int, "source": str, "granted": bool},
     "request_vote": {"term": int, "source": str, "last_log_term": int, "last_log_index": int},
     "vote": {"term": int, "source": str, "granted": bool},
     "append_entries": {
@@ -238,7 +240,10 @@ class Replica:
             if not raft.may_stand(
                 self.id, node.members, node.base_index, node.base_config, node.configs, node.commit_index
             ):
-                self._reset_election()  # not a member, yet or any more: it waits for a leader to add it
+                # Not a member, yet or any more: it waits for a leader to add it, and would vote for one meanwhile.
+                self._reset_election()
+                if node.role == "follower":
+                    node.forget_leader()
                 return []
             return self.timeout()
         heard = (self.id in self.members) + sum(now - self.heard.get(p, now) < ELECTION[1] for p in self.peers)
@@ -338,7 +343,11 @@ class Replica:
             return []
         node = self.node
         kind = m["type"]
-        if kind == "request_vote":
+        if kind == "request_pre_vote":
+            out = node.receive_request_pre_vote(m["term"], m["source"], m["last_log_term"], m["last_log_index"])
+        elif kind == "pre_vote":
+            out = node.receive_pre_vote(m["term"], m["source"], m["granted"])
+        elif kind == "request_vote":
             out = node.receive_request_vote(m["term"], m["source"], m["last_log_term"], m["last_log_index"])
             if out and out[0]["granted"]:  # none, to a server not a member
                 self._reset_election()
@@ -392,7 +401,8 @@ class Replica:
         """What to send ``peer``, which needs a snapshot: the next chunk of one, or nothing yet."""
         node = self.node
         transfer = self.outgoing.get(peer)
-        if transfer is None or transfer.term != node.term:
+        # A transfer of another term, or of a snapshot the peer holds already, as the log was compacted past it: anew.
+        if transfer is None or transfer.term != node.term or transfer.snapshot.index < node.next_index[peer]:
             if self.snapshot is None or self.snapshot.index < node.base_index:
                 self.wanted.add(peer)  # its next entry is in no snapshot this node has made
                 return []
@@ -550,7 +560,10 @@ class Replica:
                 self.heard.setdefault(p, self.now)  # a new leader, or a new member: heard from as it starts
         else:
             self.heard = {}
-        if any(m["type"] in ("append_entries", "snapshot") for m in out):
+        # A heartbeat is due once a peer has gone HEARTBEAT without a message: messages to the others, as a leader
+        # sends while writes go on, must not keep one whose answer was lost waiting.
+        sent_to = {m["dest"] for m in out if m["type"] in ("append_entries", "snapshot")}
+        if node.role == "leader" and sent_to >= set(raft.targets(self.id, self.members, node.learners)):
             self.heartbeat_due = self.now + HEARTBEAT
         sent: list[Message] = []
         for m in out:

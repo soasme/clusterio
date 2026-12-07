@@ -120,7 +120,8 @@ def compacted_leader_and_empty_follower(monkeypatch: pytest.MonkeyPatch) -> tupl
     sa.compact(19, 1)
     a, b = replica.Replica("a", ["a", "b"], sa), replica.Replica("b", ["a", "b"], sb)
     assert (a.base_index, a.applied, a.commit_index) == (19, 20, 20)
-    [request] = a.timeout()
+    [ask] = a.timeout()
+    [request] = a.receive(b.receive(ask)[0])
     [vote] = b.receive(request)
     out = a.receive(vote)  # a leads: append-entries after its last entry, which b rejects
     out = a.receive(b.receive(out[0])[0])
@@ -180,6 +181,53 @@ def test_a_snapshot_goes_in_acknowledged_chunks_and_brings_the_state(monkeypatch
     assert a.outgoing == {} and a.snapshot is None and b.incoming is None
 
 
+def test_a_snapshot_the_leader_compacted_past_as_it_went_is_followed_by_a_newer_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """b, far behind, takes a snapshot while a and c commit and compact past it: then it needs one newer."""
+    from clusterio.store import Store
+
+    monkeypatch.setattr(replica, "CHUNK", 1024)
+    monkeypatch.setattr(replica, "COMPACT_AFTER", 5)
+    monkeypatch.setattr(replica, "COMPACT_KEEP", 1)
+    stores = {n: Store(":memory:") for n in "abc"}
+    for name, s in stores.items():
+        s.claim(name, {n: f"{n}:1" for n in "abc"}, "test")
+    for s in (stores["a"], stores["c"]):
+        s.save_vote(1, None)
+        s.write_log(1, [(1, entry(k)) for k in range(1, 21)])
+    stores["a"].apply(1, [entry(k) for k in range(1, 21)])
+    stores["a"].compact(19, 1)
+    nodes = {n: replica.Replica(n, list("abc"), s) for n, s in stores.items()}
+    a, b = nodes["a"], nodes["b"]
+
+    def run(out: list[dict], cut: str = "") -> list[dict]:
+        """Deliver until quiet, but for messages to or from ``cut``, which are returned."""
+        held = []
+        while out:
+            held += [m for m in out if cut in (m["dest"], m["source"])]
+            out = [r for m in out if cut not in (m["dest"], m["source"]) for r in nodes[m["dest"]].receive(m)]
+            for n in nodes.values():  # apply what is committed, as a node does, and compact
+                if entries := n.committed():
+                    n.store.apply(n.applied + 1, entries)
+                    n.applied += len(entries)
+                    n.compact()
+        return held
+
+    run(a.timeout())
+    assert a.node.role == "leader" and a.wanted == {"b"}
+    held = run(a.snapshot_made(a.make_snapshot()), cut="b")  # b's first chunk, on its way
+    old = a.base_index
+    held += run(a.propose([entry(k) for k in range(21, 41)]), cut="b")
+    assert a.applied == a.last_index and a.base_index > old  # committed by a and c, and compacted past b's snapshot
+    for _ in range(10):
+        held = run(held)
+        if not a.wanted:
+            break
+        held = a.snapshot_made(a.make_snapshot())
+    assert b.last_index == b.applied == a.last_index
+
+
 def test_a_lost_or_repeated_chunk_is_sent_again_from_where_the_follower_is(monkeypatch: pytest.MonkeyPatch) -> None:
     a, b = compacted_leader_and_empty_follower(monkeypatch)
     [first] = chunks_of(a)
@@ -214,7 +262,9 @@ def test_a_follower_restarted_mid_transfer_gets_the_snapshot_from_its_start(monk
 def test_a_chunk_from_a_deposed_leader_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
     a, b = compacted_leader_and_empty_follower(monkeypatch)
     [first] = chunks_of(a)
-    b.timeout()  # b moves to a later term
+    b.timeout()
+    b.receive({"type": "pre_vote", "term": b.term + 1, "source": "a", "dest": "b", "granted": True})
+    assert b.role == "candidate"  # b moves to a later term
     assert b.receive(first) == [] and b.incoming is None
 
 

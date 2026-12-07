@@ -53,7 +53,9 @@ print(db.execute("SELECT * FROM accounts ORDER BY name").fetchall())   # [('a', 
 ```
 
 Errors are `sqlite3`'s own classes, so `except sqlite3.IntegrityError`
-works as it does on one disk.
+works as it does on one disk. Foreign keys are enforced, as if every
+connection had run `PRAGMA foreign_keys = ON`: a `REFERENCES` clause holds,
+and `ON DELETE CASCADE` cascades, on every node.
 
 ## Read, decide and write as one step
 

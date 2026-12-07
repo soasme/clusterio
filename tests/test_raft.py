@@ -355,6 +355,8 @@ def test_figure_8() -> None:
     a = Replica("a", names, stores["a"])
     a.timeout()
     for voter in ("b", "c"):
+        a.receive({"type": "pre_vote", "term": 4, "source": voter, "dest": "a", "granted": True})
+    for voter in ("b", "c"):
         a.receive({"type": "vote", "term": 4, "source": voter, "dest": "a", "granted": True})
     assert a.role == "leader" and a.term == 4
     for follower in ("b", "c"):

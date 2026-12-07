@@ -19,7 +19,7 @@ import pytest
 from clauses import Clauses, snapshot
 from test_cluster import Nodes, free_ports
 
-from clusterio import Cluster, Unavailable, raft
+from clusterio import Cluster, Unavailable, raft, replica
 from clusterio.replica import FIELDS, Replica
 from clusterio.store import Store, config_of
 
@@ -35,11 +35,26 @@ def leader_with_a_log() -> Replica:
     a = Replica("a", NAMES, store)
     a.start(0.0)
     a.timeout()
+    a.receive({"type": "pre_vote", "term": 2, "source": "b", "dest": "a", "granted": True})
     a.receive({"type": "vote", "term": 2, "source": "b", "dest": "a", "granted": True})
     assert a.role == "leader"
     a.propose(["z"])
     a.receive({"type": "appended", "term": 2, "source": "b", "dest": "a", "success": True, "match_index": 2})
     return a
+
+
+def test_a_follower_whose_answer_was_lost_hears_from_a_leader_busy_with_writes() -> None:
+    """b answers every write at once; c's answer is lost. A heartbeat still comes to c, though writes go to b."""
+    a = leader_with_a_log()
+    to_c, now = 0, 0.0
+    for k in range(40):  # a write every 10 ms, for 0.4 s
+        now += 0.01
+        out = a.tick(now) + (a.propose([f"w{k}"]) or [])
+        to_c += sum(m["dest"] == "c" for m in out if m["type"] == "append_entries")
+        a.receive(
+            {"type": "appended", "term": 2, "source": "b", "dest": "a", "success": True, "match_index": a.last_index}
+        )
+    assert a.role == "leader" and to_c >= 0.4 / replica.HEARTBEAT // 2
 
 
 def follower_with_a_log() -> Replica:

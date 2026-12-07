@@ -237,6 +237,9 @@ class Store:
     def __init__(self, path: str):
         self.path = path
         self.conn = connect(path)
+        # clusterio.sqlite3's foreign keys hold, as dqlite has them: the same on every node, as the setting is
+        # the connection's, set here, not a pragma a statement could change on some nodes and not others.
+        self.conn.execute("PRAGMA foreign_keys = ON")
         self._sql = sql.install(self.conn)
 
     def close(self) -> None:
@@ -426,7 +429,8 @@ class Store:
         finally:
             sql.ENTRY.reset(sql_token)
             _applying.reset(token)
-            self.conn.execute("RELEASE op")
+            if self.conn.in_transaction:  # else SQLite rolled it all back, on a fault, which is raised
+                self.conn.execute("RELEASE op")
         if statements.faults:
             raise statements.faults[0]
         return Applied(rid, value)
@@ -437,7 +441,8 @@ class Store:
         try:
             yield
         except BaseException:
-            self.conn.execute("ROLLBACK")
+            if self.conn.in_transaction:  # a full disk, among others, has SQLite roll it back itself
+                self.conn.execute("ROLLBACK")
             raise
         self.conn.execute("COMMIT")
 
@@ -469,6 +474,20 @@ _applying: contextvars.ContextVar[tuple[sqlite3.Connection, float] | None] = con
 
 def applying() -> tuple[sqlite3.Connection, float] | None:
     return _applying.get()
+
+
+def in_entry(query: Callable[..., Any], *args: Any) -> Any:
+    """``query(conn, *args)`` on the entry being applied. A fault of this node's, a disk full or failing, stops it,
+    even if a transaction catches it: on another node the same call succeeded."""
+    current = _applying.get()
+    assert current is not None, "only while an entry is applied"
+    try:
+        return query(current[0], *args)
+    except BaseException as e:
+        entry = sql.ENTRY.get()
+        if entry is not None and sql.is_fault(e):
+            entry.faults.append(e)
+        raise
 
 
 def _args(e: BaseException) -> tuple[Any, ...]:

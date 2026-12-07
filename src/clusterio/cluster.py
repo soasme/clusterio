@@ -361,9 +361,8 @@ class Cluster:
 
     def read(self, query: Callable[..., Any], *args: Any) -> Any:
         """Run a read query on this node's copy, or on the transaction being applied."""
-        current = store.applying()
-        if current is not None:
-            return query(current[0], *args)
+        if store.applying() is not None:
+            return store.in_entry(query, *args)
         if self._closed:
             raise RuntimeError(f"node {self.node} is closed")
         with self._writes_lock:
@@ -461,9 +460,8 @@ class Cluster:
 
     def write(self, op: str, *args: Any) -> Any:
         """Append an operation to the log and wait until this node applies it."""
-        current = store.applying()
-        if current is not None:
-            return store.OPS[op](current[0], *args)
+        if store.applying() is not None:
+            return store.in_entry(store.OPS[op], *args)
         self._check_open()
         rid = f"{self.node}:{self._boot}:{next(self._seq)}"
         entry = dumps({"id": rid, "now": time.time(), "op": [op, *args]}, store.ENTRY_DEPTH)

@@ -83,6 +83,10 @@ describes it: elections with randomized timeouts, log replication with the
 consistency check, and commitment of entries from the leader's current term
 only. On top of the paper:
 
+- a node that hears from no leader in time asks first whether a majority
+  would vote for it, a pre-vote (Ongaro's dissertation, §9.6), and stands
+  only if so: a node cut off from the others raises no term, so it does not
+  depose the leader when it is back. A node that knows a leader says no;
 - a new leader appends a no-op entry, so it commits its predecessors'
   entries promptly;
 - a leader that has not heard from a majority for an election timeout steps
