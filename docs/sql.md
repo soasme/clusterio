@@ -139,8 +139,9 @@ Some statements are about one node's connection or file. They raise
   AUTOINCREMENT at the largest number: SQLite would then pick the next
   rowid at random, each node its own, or fail as if the disk were full.
 - clusterio's own tables, which share the file: `meta`, `log`,
-  `requests`, `dicts`, `lists` and `files`, and any name that starts with
-  `clusterio`. `sqlite_master` lists them; name yours otherwise.
+  `writers`, `requests`, `dicts`, `lists` and `files`, and any name that
+  starts with `clusterio`. `sqlite_master` lists them; name yours
+  otherwise.
 
 The connection takes `str`, `int`, `float`, `bytes` and `None`, as
 `sqlite3` does without adapters, and a sequence for `?` parameters or a

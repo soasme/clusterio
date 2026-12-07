@@ -245,7 +245,7 @@ DBSTAT = "ENABLE_DBSTAT_VTAB" in {o for (o,) in stdlib_sqlite3.connect(":memory:
         ("CREATE TABLE meta (x)", "clusterio's own"),
         ("CREATE TABLE Files (x)", "clusterio's own"),
         ("CREATE TABLE clusterio_next (x)", "clusterio's own"),
-        ("CREATE INDEX i ON requests (id)", "clusterio's own"),
+        ("CREATE INDEX i ON requests (seq)", "clusterio's own"),
         ("CREATE TRIGGER tr AFTER INSERT ON lists BEGIN SELECT 1; END", "clusterio's own"),
         ("DROP TABLE log", "clusterio's own"),
         ("ALTER TABLE meta RENAME TO m", "clusterio's own"),
@@ -473,8 +473,8 @@ def test_a_snapshot_brings_the_database_and_keeps_the_nodes_own_state(tmp_path: 
     source.write_log(
         1,
         [
-            (1, entry("s1", "sql_executescript", "CREATE TABLE t (x); INSERT INTO t VALUES (1), (2);")),
-            (1, entry("s2", "sql_execute", "DELETE FROM t WHERE x = 1", [])),
+            (1, entry("s:1", "sql_executescript", "CREATE TABLE t (x); INSERT INTO t VALUES (1), (2);")),
+            (1, entry("s:2", "sql_execute", "DELETE FROM t WHERE x = 1", [])),
         ],
     )
     source.apply(1, [v for _, v in source.entries()])
@@ -485,10 +485,10 @@ def test_a_snapshot_brings_the_database_and_keeps_the_nodes_own_state(tmp_path: 
     target = Store(str(tmp_path / "target.db"))
     target.claim("target", {"target": "x:1", "source": "y:1"}, "c")
     target.save_vote(5, "target")
-    target.install_snapshot(path, 2, 1, [(2, entry("t3", "noop"))])
+    target.install_snapshot(path, 2, 1, [(2, entry("t:3", "noop"))])
     assert target.conn.execute("SELECT rowid, x FROM t").fetchall() == [(2, 2)]
     assert (target.meta("node"), target.meta("term"), target.meta("voted_for")) == ("target", 5, "target")
-    assert (target.meta("applied"), target.base(), target.entries()) == (2, (2, 1), [(2, entry("t3", "noop"))])
+    assert (target.meta("applied"), target.base(), target.entries()) == (2, (2, 1), [(2, entry("t:3", "noop"))])
     target.close()
 
 
@@ -508,9 +508,9 @@ def test_a_nodes_own_error_stops_it_even_when_a_transaction_catches_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     s = Store(str(tmp_path / "s.db"))
-    s.apply(1, [entry("r1", "sql_execute", "CREATE TABLE t (x UNIQUE)", [])])
-    s.apply(2, [entry("r2", "sql_execute", "INSERT INTO t VALUES (1)", [])])
-    [outcome] = s.apply(3, [entry("r3", "sql_execute", "INSERT INTO t VALUES (1)", [])])
+    s.apply(1, [entry("r:1", "sql_execute", "CREATE TABLE t (x UNIQUE)", [])])
+    s.apply(2, [entry("r:2", "sql_execute", "INSERT INTO t VALUES (1)", [])])
+    [outcome] = s.apply(3, [entry("r:3", "sql_execute", "INSERT INTO t VALUES (1)", [])])
     assert outcome.error is not None and outcome.error[1] == "IntegrityError"  # the statement's: on every node
 
     # As if this node's disk failed as the statement ran: the error is the node's, not the statement's.
@@ -521,16 +521,16 @@ def test_a_nodes_own_error_stops_it_even_when_a_transaction_catches_it(
     ):
         store.TRANSACTIONS.setdefault(f"{__name__}:swallows", swallows)
         with pytest.raises(stdlib_sqlite3.IntegrityError):
-            s.apply(4, [entry("r4", *op)])
+            s.apply(4, [entry("r:4", *op)])
         assert s.meta("applied") == 3  # nothing of the batch applied
     s.close()
 
 
 def test_a_refused_statement_is_its_outcome_on_every_node_not_a_fault(tmp_path: Path) -> None:
     s = Store(str(tmp_path / "s.db"))
-    [outcome] = s.apply(1, [entry("r1", "sql_execute", "CREATE TABLE meta (x)", [])])
+    [outcome] = s.apply(1, [entry("r:1", "sql_execute", "CREATE TABLE meta (x)", [])])
     assert outcome.error is not None and outcome.error[:2] == ("sqlite3", "NotSupportedError")
-    [outcome] = s.apply(2, [entry("r2", "sql_execute", "SELECT ?", [{"blob": 5}])])
+    [outcome] = s.apply(2, [entry("r:2", "sql_execute", "SELECT ?", [{"blob": 5}])])
     assert outcome.error is not None and outcome.error[1] == "TypeError"
     assert s.meta("applied") == 2
     s.close()
@@ -546,13 +546,13 @@ def test_an_entry_gives_its_time_and_random_numbers_to_its_sql(tmp_path: Path) -
     )
     stores = [Store(str(tmp_path / f"{k}.db")) for k in range(2)]
     for s in stores:
-        s.apply(1, [entry("r1", "sql_execute", table, [])])
+        s.apply(1, [entry("r:1", "sql_execute", table, [])])
         s.apply(
             2,
             [
                 json.dumps(
                     {
-                        "id": "r2",
+                        "id": "r:2",
                         "now": 86400.5,
                         "op": ["sql_executescript", "INSERT INTO t DEFAULT VALUES; INSERT INTO t DEFAULT VALUES;"],
                     }

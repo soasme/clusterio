@@ -141,7 +141,8 @@ class Cluster:
         self._snapshotting = False  # a snapshot is being made, on a thread of its own
         self._closed = False
         self._watchers: builtins.set[Callable[[], None]] = builtins.set()  # called after each apply, and on close
-        self._writes: builtins.set[concurrent.futures.Future[Any]] = builtins.set()  # writes waiting, failed on close
+        # Writes waiting, by number, failed on close; each entry says the lowest number waiting, so nodes forget the rest.
+        self._writes: builtins.dict[int, concurrent.futures.Future[Any]] = {}
         self._writes_lock = threading.Lock()
         self._changed = threading.Condition()  # notified after each batch of entries is applied
         self._version = 0
@@ -329,11 +330,11 @@ class Cluster:
             self._thread.join()
         with self._writes_lock:
             self._closed = True
-            writes, self._writes = self._writes, builtins.set()
+            writes, self._writes = self._writes, {}
             readers, self._readers = self._readers, []
         for conn in readers:  # those not in use; one in use is closed by its reader as it gives it back
             conn.close()
-        for future in writes:
+        for future in writes.values():
             if not future.done():
                 future.set_exception(RuntimeError(f"node {self.node} is closed"))
         self._wake()
@@ -463,15 +464,17 @@ class Cluster:
         if store.applying() is not None:
             return store.in_entry(store.OPS[op], *args)
         self._check_open()
-        rid = f"{self.node}:{self._boot}:{next(self._seq)}"
-        entry = dumps({"id": rid, "now": time.time(), "op": [op, *args]}, store.ENTRY_DEPTH)
-        size = store.utf8_size(entry)
-        if size > MAX_ENTRY:
-            raise ValueError(f"a write of {size} bytes is over clusterio's limit of {MAX_ENTRY} bytes")
         future: concurrent.futures.Future[Any] = concurrent.futures.Future()
         with self._writes_lock:
-            self._writes.add(future)
+            seq = next(self._seq)
+            self._writes[seq] = future
+            low = min(self._writes)
+        rid = f"{self.node}:{self._boot}:{seq}"
         try:
+            entry = dumps({"id": rid, "low": low, "now": time.time(), "op": [op, *args]}, store.ENTRY_DEPTH)
+            size = store.utf8_size(entry)
+            if size > MAX_ENTRY:
+                raise ValueError(f"a write of {size} bytes is over clusterio's limit of {MAX_ENTRY} bytes")
             try:
                 self._loop.call_soon_threadsafe(self._submit, rid, entry, future)
             except RuntimeError:  # the loop closed after the check above
@@ -486,7 +489,7 @@ class Cluster:
                 raise Unavailable(f"write not applied within {self.timeout}s; leader: {self.raft.leader}") from None
         finally:
             with self._writes_lock:
-                self._writes.discard(future)
+                self._writes.pop(seq, None)
         if applied.error:
             store.raise_error(applied.error)
         return applied.value

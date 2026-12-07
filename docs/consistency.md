@@ -47,8 +47,10 @@ whether they already happened. It may also have been applied already: a
 node that fell far behind takes a snapshot of the state instead of the
 entries, and the results of the writes in it do not come with it.
 
-A write that is sent again after a lost reply is applied once: each carries
-a request id, and the nodes remember the ids of the last 10,000 entries.
+A write that is sent again after a lost reply is applied once, however late
+the copy comes: each carries its node's number for it, and the lowest
+number that node still waited for as it wrote. Nodes remember the writes
+applied at or above that floor, and refuse a copy below it.
 
 ## Durability
 

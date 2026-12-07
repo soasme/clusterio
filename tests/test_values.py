@@ -165,9 +165,9 @@ def test_a_value_as_deep_as_the_limit_goes_through_a_transactions_arguments(clus
 @pytest.mark.parametrize(
     "entry",
     [
-        '{"id": "r", "now": 1, "op": ["dict_set", "d", "k", "\ud800"]}',  # a lone surrogate, not escaped
-        '{"id": "r", "now": 1, "op": ["dict_set", "d", "k", ' + "[" * 5000 + "]" * 5000 + "]}",
-        '{"id": "r", "now": 1, "op": ["dict_set", "d", "k", ' + "[" * (MAX_DEPTH + 2) + "]" * (MAX_DEPTH + 2) + "]}",
+        '{"id": "r:0", "now": 1, "op": ["dict_set", "d", "k", "\ud800"]}',  # a lone surrogate, not escaped
+        '{"id": "r:0", "now": 1, "op": ["dict_set", "d", "k", ' + "[" * 5000 + "]" * 5000 + "]}",
+        '{"id": "r:0", "now": 1, "op": ["dict_set", "d", "k", ' + "[" * (MAX_DEPTH + 2) + "]" * (MAX_DEPTH + 2) + "]}",
     ],
 )
 def test_an_entry_the_log_cannot_hold_is_malformed(entry: str) -> None:
@@ -178,9 +178,7 @@ def test_an_entry_the_log_cannot_hold_is_malformed(entry: str) -> None:
 
 
 def test_an_escaped_surrogate_in_an_entry_is_refused_by_the_state_machine_alike() -> None:
-    entry = (
-        r'{"id": "r", "now": 1, "op": ["dict_set", "d", "k", "\ud800"]}'  # valid UTF-8 text; JSON makes it a surrogate
-    )
+    entry = r'{"id": "r:0", "now": 1, "op": ["dict_set", "d", "k", "\ud800"]}'  # valid UTF-8 text; JSON makes it a surrogate
     assert store.parse_entry(entry) is not None
     results = Store(":memory:").apply(1, [entry])
     assert results[0].error is not None and results[0].error[1] == "ValueError"
@@ -189,8 +187,8 @@ def test_an_escaped_surrogate_in_an_entry_is_refused_by_the_state_machine_alike(
 @pytest.mark.parametrize(
     "entry",
     [
-        '{"id": "x", "now": 1, "op": ["dict_set", "d", "k", "\ud800"]}',
-        '{"id": "x", "now": 1, "op": ["dict_set", "d", "k", ' + "[" * 3000 + "]" * 3000 + "]}",
+        '{"id": "x:0", "now": 1, "op": ["dict_set", "d", "k", "\ud800"]}',
+        '{"id": "x:0", "now": 1, "op": ["dict_set", "d", "k", ' + "[" * 3000 + "]" * 3000 + "]}",
     ],
 )
 def test_a_leader_refuses_a_forward_the_log_cannot_hold(tmp_path: Path, entry: str) -> None:

@@ -170,7 +170,10 @@ print(start.wait())  # 0: the only party
 ```
 
 A party that dies while others wait leaves them waiting until their
-timeout, as a thread would; then the barrier breaks.
+timeout, as a thread would; then the barrier breaks. A barrier remembers
+its last 64 resets: a party that wakes later than that, paused or cut
+off, cannot tell whether its generation was released, and gets
+`BrokenBarrierError`.
 
 ## Queues
 

@@ -15,12 +15,13 @@ import contextlib
 import logging
 import os
 import random
+import secrets
 import tempfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from . import raft
+from . import protocols, raft
 from .raft import NONE, Message, Node
 from .store import Store, config_of, is_utf8, snapshot_config, snapshot_point, utf8_size
 
@@ -55,22 +56,28 @@ FIELDS: dict[str, dict[str, type]] = {
         "source": str,
         "index": int,
         "last_term": int,
+        "name": str,
         "offset": int,
         "size": int,
         "data": str,
     },
-    "snapshot_ack": {"term": int, "source": str, "index": int, "received": int},
+    "snapshot_ack": {"term": int, "source": str, "name": str, "received": int},
 }
 
 
 @dataclass
 class Snapshot:
-    """A file holding the state machine as of ``index``, whose entry is of ``term``."""
+    """A file holding the state machine as of ``index``, whose entry is of ``term``.
+
+    Two files of the same index may differ, as the log and the vote are copied too, so each has a ``name`` of its
+    own, which its chunks carry: a follower never splices two (``protocols.SnapshotSpec``).
+    """
 
     path: str
     index: int
     term: int
     size: int
+    name: str
 
 
 @dataclass
@@ -91,6 +98,7 @@ class Incoming:
     term: int
     index: int
     last_term: int
+    name: str
     size: int
     path: str
     received: int = 0
@@ -395,7 +403,7 @@ class Replica:
         os.close(fd)
         os.remove(path)  # VACUUM INTO writes a new file
         index, term = self.store.export_snapshot(path)
-        return Snapshot(path, index, term, os.path.getsize(path))
+        return Snapshot(path, index, term, os.path.getsize(path), secrets.token_hex(8))
 
     def _send_snapshot(self, peer: str) -> list[Message]:
         """What to send ``peer``, which needs a snapshot: the next chunk of one, or nothing yet."""
@@ -422,6 +430,7 @@ class Replica:
                 "dest": peer,
                 "index": snapshot.index,
                 "last_term": snapshot.term,
+                "name": snapshot.name,
                 "offset": transfer.offset,
                 "size": snapshot.size,
                 "data": base64.b64encode(data).decode(),
@@ -432,7 +441,7 @@ class Replica:
         transfer = self.outgoing.get(m["source"])
         if m["term"] == self.node.term:
             self.heard[m["source"]] = self.now
-        if transfer is None or (m["term"], m["index"]) != (transfer.term, transfer.snapshot.index):
+        if transfer is None or (m["term"], m["name"]) != (transfer.term, transfer.snapshot.name):
             return []
         transfer.offset = min(m["received"], transfer.snapshot.size)  # back to where it is, if it lost some
         transfer.sent = float("-inf")
@@ -443,22 +452,21 @@ class Replica:
         if m["term"] < node.term:
             return []  # from a deposed leader: dropped
         self._reset_election()  # a leader is sending
-        key = (m["source"], m["term"], m["index"], m["last_term"], m["size"])
+        key = (m["source"], m["term"], m["index"], m["last_term"], m["name"], m["size"])
         incoming = self.incoming
         same = incoming is not None and (
-            (incoming.source, incoming.term, incoming.index, incoming.last_term, incoming.size) == key
+            (incoming.source, incoming.term, incoming.index, incoming.last_term, incoming.name, incoming.size) == key
         )
-        if m["offset"] == 0 and not same:  # another snapshot, or none under way: receive this one
+        received = incoming.received if incoming is not None and same else 0
+        if protocols.chunk_at(m["offset"], received, same) == -1:
+            return [self._ack(m, received)]  # lost, repeated, or of a file not under way: say where it is
+        if not same:  # the start of another file, or of one when none is under way: receive this one
             self._drop_incoming()
             fd, path = tempfile.mkstemp(prefix="incoming-", suffix=".db", dir=self.directory)
             os.close(fd)
             self._files.add(path)
             incoming = self.incoming = Incoming(*key, path)
-        elif not same:
-            return [self._ack(m, 0)]  # part of a snapshot this node is not receiving: ask for it from the start
-        assert incoming is not None  # this one, or the one under way
-        if m["offset"] != incoming.received:
-            return [self._ack(m, incoming.received)]  # a chunk was lost or repeated: say where it is
+        assert incoming is not None
         data = base64.b64decode(m["data"])
         with open(incoming.path, "ab") as f:
             f.write(data)
@@ -495,7 +503,7 @@ class Replica:
             "term": self.node.term,
             "source": self.id,
             "dest": m["source"],
-            "index": m["index"],
+            "name": m["name"],
             "received": received,
         }
 

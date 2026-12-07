@@ -48,18 +48,6 @@ SQLITE = ["tests/test_sqlite3.py"]
 DISK = ["tests/test_disk.py"]
 MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     # Jobs on a schedule.
-    "a node claims a run of another's job": (
-        "schedule.py",
-        'if job is None or job["node"] != node or job["next"] != due:',
-        'if job is None or job["next"] != due:',
-        SCHEDULE,
-    ),
-    "a run is claimed twice": (
-        "schedule.py",
-        'if job is None or job["node"] != node or job["next"] != due:',
-        'if job is None or job["node"] != node:',
-        SCHEDULE,
-    ),
     "the leader leaves a job on a node that stopped": (
         "schedule.py",
         'alive = {self.cluster.node} | {p for p, s in status["heard"].items() if s < DEAD_AFTER and p in members}',
@@ -99,9 +87,27 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         API + FAILURE,
     ),
     "a retried write is applied twice": (
+        "protocols.py",
+        "    return seq < floor or applied\n",
+        "    return seq < floor\n",
+        STORE,
+    ),
+    "a write a node forgot is applied again": (
+        "protocols.py",
+        "    return seq < floor or applied\n",
+        "    return applied\n",
+        STORE,
+    ),
+    "a writer's floor passes a write it waits for": (
+        "cluster.py",
+        "            low = min(self._writes)\n",
+        "            low = seq\n",
+        STORE,
+    ),
+    "a writer's floor goes back": (
         "store.py",
-        'if self.conn.execute("SELECT 1 FROM requests WHERE id = ?", (rid,)).fetchone():',
-        "if False:",
+        '            floor = max(floor, entry.get("low", 0))\n',
+        '            floor = entry.get("low", 0)\n',
         STORE,
     ),
     "time goes back with a slow clock": (
@@ -222,7 +228,7 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
     ),
     "a reset does not break waiters": (
         "coordination.py",
-        'b["reset"] = [*b["reset"], b["generation"]][-_HISTORY:]',
+        'b["reset"] = list(protocols.remembered(tuple(b["reset"]), b["generation"], _HISTORY))',
         "pass",
         COORDINATION,
     ),
@@ -359,16 +365,28 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "node.compact(max(node.base_index, node.commit_index - COMPACT_KEEP))",
         COMPACTION,
     ),
-    "a repeated first chunk starts the transfer again": (
-        "replica.py",
-        'if m["offset"] == 0 and not same:',
-        'if m["offset"] == 0:',
+    "a repeated first chunk is taken again": (
+        "protocols.py",
+        "    if not same:\n        return 0 if offset == 0 else -1\n",
+        "    if not same or offset == 0:\n        return 0 if offset == 0 else -1\n",
         COMPACTION,
     ),
     "a chunk is taken wherever it falls": (
+        "protocols.py",
+        "    return offset if offset == received else -1\n",
+        "    return offset\n",
+        COMPACTION,
+    ),
+    "a chunk of another file is taken": (
+        "protocols.py",
+        "        return 0 if offset == 0 else -1\n",
+        "        return offset\n",
+        COMPACTION,
+    ),
+    "a follower splices two files of the same index and size": (
         "replica.py",
-        '        if m["offset"] != incoming.received:',
-        "        if False:",
+        "incoming.name, incoming.size) == key",
+        "incoming.name, incoming.size) == (*key[:4], incoming.name, key[5])",
         COMPACTION,
     ),
     "a lost chunk is never sent again": (
@@ -467,6 +485,42 @@ MUTANTS: dict[str, tuple[str, str, str, list[str]]] = {
         "            cluster_module._using = previous\n",
         "            pass\n",
         TESTING,
+    ),
+    "a node takes a run of a job given to another": (
+        "protocols.py",
+        "    return node == mine and due == believed_due and (ends or following > believed_due)\n",
+        "    return due == believed_due and (ends or following > believed_due)\n",
+        SCHEDULE,
+    ),
+    "a run is taken twice": (
+        "protocols.py",
+        "    return node == mine and due == believed_due and (ends or following > believed_due)\n",
+        "    return node == mine and (ends or following > believed_due)\n",
+        SCHEDULE,
+    ),
+    "a job's next run comes round again": (
+        "protocols.py",
+        "    return node == mine and due == believed_due and (ends or following > believed_due)\n",
+        "    return node == mine and due == believed_due\n",
+        SCHEDULE,
+    ),
+    "a barrier party that cannot tell goes on": (
+        "protocols.py",
+        "    return (generation == g and broken) or g in reset or (len(reset) == history and reset[0] > g)\n",
+        "    return (generation == g and broken) or g in reset\n",
+        COORDINATION,
+    ),
+    "a barrier party goes on from a reset": (
+        "protocols.py",
+        "    return (generation == g and broken) or g in reset or (len(reset) == history and reset[0] > g)\n",
+        "    return (generation == g and broken) or (len(reset) == history and reset[0] > g)\n",
+        COORDINATION,
+    ),
+    "a barrier party goes on from a break": (
+        "protocols.py",
+        "    return (generation == g and broken) or g in reset or (len(reset) == history and reset[0] > g)\n",
+        "    return g in reset or (len(reset) == history and reset[0] > g)\n",
+        COORDINATION,
     ),
     "a task claimed stays pending": (
         "futures.py",
